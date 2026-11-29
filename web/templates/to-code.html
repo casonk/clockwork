@@ -101,6 +101,7 @@
       </select>
     </form>
     <span class="muted" title="Open items added {{ stale_days }} or more days ago">⏳ {{ stale_count }} stale</span>
+    <label class="muted"><input type="checkbox" data-needed-only> 📌 Open only ({{ todo_count }})</label>
     <label class="muted"><input type="checkbox" data-in-person-only> 🖥 In person only ({{ flag_counts.in_person }})</label>
     <label class="muted"><input type="checkbox" data-ready-only> ✅ Ready for an agent ({{ ready_count }})</label>
     <input type="search" placeholder="Search backlog…" aria-label="Search backlog" data-list-search>
@@ -132,7 +133,7 @@
       <summary class="subcategory-header">{{ group.name }}<span class="count">{{ group.remaining }} open / {{ group["items"]|length }}</span></summary>
       <div class="items">
         {% for item in group["items"] %}
-        <div class="item" data-search-item="{{ item.title }} {{ item.repo }}" data-priority="{{ item.priority or 'unrated' }}" data-in-person="{{ 'true' if item.in_person else 'false' }}" data-ready="{{ 'false' if item.in_person or item.requires_human or item.requires_sudo else 'true' }}">
+        <div class="item" data-search-item="{{ item.title }} {{ item.repo }}" data-needed="{{ 'false' if item.done else 'true' }}" data-priority="{{ item.priority or 'unrated' }}" data-in-person="{{ 'true' if item.in_person else 'false' }}" data-ready="{{ 'false' if item.in_person or item.requires_human or item.requires_sudo else 'true' }}">
           <form method="post" action="/to-code/toggle-item">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="category" value="{{ cat.name }}">

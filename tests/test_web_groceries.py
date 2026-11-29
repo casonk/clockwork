@@ -134,7 +134,7 @@ def intake_db(tmp_path):
 
 
 @pytest.fixture()
-def client(populated_groceries, rules_file, tmp_path, monkeypatch):
+def client(populated_groceries, rules_file, monkeypatch):
     """Flask test client with grocery/rules files redirected to temp paths.
 
     Ollama availability is stubbed False by default so GET /groceries never
@@ -142,7 +142,6 @@ def client(populated_groceries, rules_file, tmp_path, monkeypatch):
     override this via their own monkeypatch.setattr call.
     """
     monkeypatch.setattr(web_app, "INTAKE_DB", Path("/nonexistent/intake.db"))
-    monkeypatch.setattr(web_app, "GROCERIES_HISTORY_FILE", tmp_path / "client-history.jsonl")
     monkeypatch.setattr(web_app, "_ollama_available", lambda: False)
     web_app.app.config["TESTING"] = True
     web_app.app.config["SECRET_KEY"] = "test-secret"
@@ -475,7 +474,7 @@ def test_ai_categorize_does_not_duplicate_a_name_in_the_target(monkeypatch):
 
 
 def test_ai_categorize_batches_long_lists(monkeypatch):
-    names = [f"Item {n}" for n in range(web_app._GROCERY_CATEGORIZE_BATCH + 1)]
+    names = [f"Item {n}" for n in range(web_app._CATEGORIZE_BATCH + 1)]
     data = {"categories": [{"name": "Food", "items": [{"name": n} for n in names]}]}
     sizes = []
 
@@ -486,7 +485,7 @@ def test_ai_categorize_batches_long_lists(monkeypatch):
 
     monkeypatch.setattr(web_app, "_ollama_generate", reply)
     changes, unresolved, _ = web_app._ai_categorize(data)
-    assert sizes == [web_app._GROCERY_CATEGORIZE_BATCH, 1]
+    assert sizes == [web_app._CATEGORIZE_BATCH, 1]
     assert len(changes) == len(names)
     assert unresolved == []
 

@@ -1026,6 +1026,24 @@ def test_to_code_list_renders_grouped_repositories_and_accepts_backlog_items(cli
     }
 
 
+def test_to_code_list_offers_open_only_filter(client, list_files):
+    for title in ("Still open", "Finished"):
+        client.post(
+            "/to-code/add-item",
+            data={"category": "util", "repo": "clockwork", "item": title},
+            headers={"Origin": "http://localhost"},
+        )
+    client.post(
+        "/to-code/toggle-item",
+        data={"category": "util", "repo": "clockwork", "item": "Finished"},
+        headers={"Origin": "http://localhost"},
+    )
+    resp = client.get("/to-code")
+    assert b"Open only (1)" in resp.data
+    assert resp.data.count(b'data-needed="true"') == 1
+    assert resp.data.count(b'data-needed="false"') == 1
+
+
 def test_to_code_form_suggests_repositories_named_in_the_environment(client, monkeypatch):
     assert "extra-repo" not in client.get("/to-code").get_data(as_text=True)
 

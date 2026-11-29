@@ -304,85 +304,156 @@ def test_sync_shopping_uses_ai_rules(sample_shopping_data, shopping_intake_db, s
     assert "Backpack" in names
 
 
+def test_get_shopping_offers_wanted_only_filter(client, shopping_file):
+    items = [i for c in json.loads(shopping_file.read_text())["categories"] for i in c["items"]]
+    wanted = sum(not i["owned"] for i in items)
+    resp = client.get("/shopping")
+    assert f"Wanted only ({wanted})".encode() in resp.data
+    assert resp.data.count(b'data-needed="true"') == wanted
+    assert resp.data.count(b'data-needed="false"') == len(items) - wanted
+
+
+def test_list_history_stays_out_of_the_checkout():
+    config = _WEB_DIR.parent / "config"
+    names = [name for name in vars(web_app) if name.endswith("_HISTORY_FILE")]
+    assert "SHOPPING_HISTORY_FILE" in names
+    assert [n for n in names if getattr(web_app, n).is_relative_to(config)] == []
+
+
 # ---------------------------------------------------------------------------
 # _ai_categorize_shopping
 # ---------------------------------------------------------------------------
 
-_CATEGORIZE_RESPONSE = json.dumps(
-    {
-        "types": {
-            "T-Shirt": "Tops",
-            "Jeans": "Bottoms",
-            "Jacket": "Outerwear",
-            "Toilet Paper": "Bath",
-            "Detergent": "Cleaning",
-            "Water Bottle": "Fitness",
-            "Backpack": "Sports",
+_TYPES = {
+    "T-Shirt": "Tops",
+    "Jeans": "Bottoms",
+    "Jacket": "Outerwear",
+    "Toilet Paper": "Bath",
+    "Detergent": "Cleaning",
+    "Water Bottle": "Fitness",
+    "Backpack": "Sports",
+}
+
+
+def _categorize_reply(data, types=_TYPES, moves=None):
+    """A model reply that keeps each item where it is unless *moves* names a category."""
+    return json.dumps(
+        {
+            "items": [
+                {
+                    "name": item["name"],
+                    "category": (moves or {}).get(item["name"], category["name"]),
+                    "type": types[item["name"]],
+                }
+                for category in data["categories"]
+                for item in category["items"]
+                if item["name"] in types
+            ]
         }
-    }
-)
+    )
+
+
+def _stub_model(monkeypatch, reply):
+    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: reply)
+
+
+def _items(data):
+    return {i["name"]: (c["name"], i.get("type")) for c in data["categories"] for i in c["items"]}
 
 
 def test_ai_categorize_shopping_applies_types(sample_shopping_data, monkeypatch):
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: _CATEGORIZE_RESPONSE)
-    count, model = web_app._ai_categorize_shopping(sample_shopping_data)
-    items = {i["name"]: i for c in sample_shopping_data["categories"] for i in c["items"]}
-    assert items["T-Shirt"]["type"] == "Tops"
-    assert items["Jeans"]["type"] == "Bottoms"
-    assert items["Toilet Paper"]["type"] == "Bath"
-    assert count == 7
+    _stub_model(monkeypatch, _categorize_reply(sample_shopping_data))
+    changes, unresolved, _ = web_app._ai_categorize_shopping(sample_shopping_data)
+    items = _items(sample_shopping_data)
+    assert items["T-Shirt"] == ("Clothes", "Tops")
+    assert items["Toilet Paper"][1] == "Bath"
+    assert (len(changes), unresolved) == (7, [])
+
+
+def test_ai_categorize_shopping_moves_an_unsorted_item(sample_shopping_data, monkeypatch):
+    reply = _categorize_reply(sample_shopping_data, moves={"Backpack": "Clothes"})
+    _stub_model(monkeypatch, reply)
+    web_app._ai_categorize_shopping(sample_shopping_data)
+    assert _items(sample_shopping_data)["Backpack"] == ("Clothes", "Sports")
 
 
 def test_ai_categorize_shopping_skips_already_typed(sample_shopping_data, monkeypatch):
     sample_shopping_data["categories"][0]["items"][0]["type"] = "Tops"
-    response = json.dumps(
-        {
-            "types": {
-                "T-Shirt": "Electronics",
-                "Jeans": "Bottoms",
-                "Jacket": "Outerwear",
-                "Toilet Paper": "Bath",
-                "Detergent": "Cleaning",
-                "Water Bottle": "Fitness",
-                "Backpack": "Sports",
-            }
-        }
-    )
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: response)
-    count, _ = web_app._ai_categorize_shopping(sample_shopping_data)
-    assert count == 6
-    assert sample_shopping_data["categories"][0]["items"][0]["type"] == "Tops"
+    reply = _categorize_reply(sample_shopping_data, {**_TYPES, "T-Shirt": "Electronics"})
+    _stub_model(monkeypatch, reply)
+    changes, _, _ = web_app._ai_categorize_shopping(sample_shopping_data)
+    assert len(changes) == 6
+    assert _items(sample_shopping_data)["T-Shirt"][1] == "Tops"
 
 
-def test_ai_categorize_shopping_can_replace_existing_types(sample_shopping_data, monkeypatch):
+def test_ai_categorize_shopping_replace_retypes_without_moving(sample_shopping_data, monkeypatch):
     sample_shopping_data["categories"][0]["items"][0]["type"] = "commuting"
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: _CATEGORIZE_RESPONSE)
+    reply = _categorize_reply(sample_shopping_data, moves={"T-Shirt": "Home"})
+    _stub_model(monkeypatch, reply)
 
-    count, _ = web_app._ai_categorize_shopping(sample_shopping_data, replace_existing=True)
+    changes, _, _ = web_app._ai_categorize_shopping(sample_shopping_data, replace_existing=True)
 
-    assert count == 7
-    assert sample_shopping_data["categories"][0]["items"][0]["type"] == "Tops"
+    assert len(changes) == 7
+    assert _items(sample_shopping_data)["T-Shirt"] == ("Clothes", "Tops")
 
 
-def test_ai_categorize_shopping_returns_zero_when_all_typed(sample_shopping_data, monkeypatch):
+def test_ai_categorize_shopping_offers_the_owners_own_types(sample_shopping_data, monkeypatch):
+    sample_shopping_data["categories"][0]["items"][0]["type"] = "commuting"
+    offered = []
+
+    def reply(prompt, **kw):
+        offered.extend(kw["schema"]["properties"]["items"]["items"]["properties"]["type"]["enum"])
+        return _categorize_reply(sample_shopping_data)
+
+    monkeypatch.setattr(web_app, "_ollama_generate", reply)
+    web_app._ai_categorize_shopping(sample_shopping_data)
+    assert {"commuting", "Personal Care", "Sports"} <= set(offered)
+
+
+def test_ai_categorize_shopping_answers_same_name_per_category(monkeypatch):
+    data = {
+        "categories": [
+            {"name": "Skis", "items": [{"name": "Helmet", "owned": False}]},
+            {"name": "Later", "items": [{"name": "Helmet", "owned": False, "type": "commuting"}]},
+        ]
+    }
+    prompts = []
+
+    def reply(prompt, **kw):
+        prompts.append(prompt)
+        return json.dumps(
+            {
+                "items": [
+                    {"name": "Helmet", "category": "Skis", "type": "Sports"},
+                    {"name": "Helmet", "category": "Later", "type": "commuting"},
+                ]
+            }
+        )
+
+    monkeypatch.setattr(web_app, "_ollama_generate", reply)
+    web_app._ai_categorize_shopping(data, replace_existing=True)
+    assert [c["items"][0]["type"] for c in data["categories"]] == ["Sports", "commuting"]
+    assert "- Helmet (currently in Later, subcategory commuting)" in prompts[0]
+
+
+def test_ai_categorize_shopping_returns_nothing_when_all_typed(sample_shopping_data, monkeypatch):
     for cat in sample_shopping_data["categories"]:
         for item in cat["items"]:
             item["type"] = "Tops"
     called = []
     monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: called.append(1) or "{}")
-    count, _ = web_app._ai_categorize_shopping(sample_shopping_data)
-    assert count == 0
-    assert called == []
+    changes, unresolved, _ = web_app._ai_categorize_shopping(sample_shopping_data)
+    assert (changes, unresolved, called) == ([], [], [])
 
 
 def test_ai_categorize_shopping_raises_on_bad_json(sample_shopping_data, monkeypatch):
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: "not json at all")
+    _stub_model(monkeypatch, "not json at all")
     with pytest.raises((ValueError, json.JSONDecodeError)):
         web_app._ai_categorize_shopping(sample_shopping_data)
 
 
-def test_ai_categorize_shopping_raises_on_missing_types_key(sample_shopping_data, monkeypatch):
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: '{"wrong_key": {}}')
+def test_ai_categorize_shopping_raises_on_missing_items_key(sample_shopping_data, monkeypatch):
+    _stub_model(monkeypatch, '{"wrong_key": {}}')
     with pytest.raises(ValueError):
         web_app._ai_categorize_shopping(sample_shopping_data)
 
@@ -704,7 +775,7 @@ def test_sync_shopping_intake_route_no_matches_flashes_info(
 
 def test_ai_categorize_shopping_route_applies_types(client, shopping_file, monkeypatch):
     monkeypatch.setattr(web_app, "_ollama_available", lambda: True)
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: _CATEGORIZE_RESPONSE)
+    _stub_model(monkeypatch, _categorize_reply(json.loads(shopping_file.read_text())))
     resp = client.post(
         "/shopping/ai-categorize",
         headers={"Origin": "http://localhost"},
@@ -715,7 +786,8 @@ def test_ai_categorize_shopping_route_applies_types(client, shopping_file, monke
     clothes = next(c for c in data["categories"] if c["name"] == "Clothes")
     tshirt = next(i for i in clothes["items"] if i["name"] == "T-Shirt")
     assert tshirt.get("type") == "Tops"
-    assert b"Assigned" in resp.data or b"types" in resp.data
+    assert "T-Shirt → Clothes / Tops".encode() in resp.data
+    assert web_app._read_history(web_app.SHOPPING_HISTORY_FILE)[0]["action"] == "organize"
 
 
 def test_ai_categorize_shopping_route_can_replace_existing_types(
@@ -725,7 +797,7 @@ def test_ai_categorize_shopping_route_can_replace_existing_types(
     data["categories"][0]["items"][0]["type"] = "commuting"
     shopping_file.write_text(json.dumps(data))
     monkeypatch.setattr(web_app, "_ollama_available", lambda: True)
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: _CATEGORIZE_RESPONSE)
+    _stub_model(monkeypatch, _categorize_reply(data))
 
     resp = client.post(
         "/shopping/ai-categorize",
@@ -737,7 +809,7 @@ def test_ai_categorize_shopping_route_can_replace_existing_types(
     saved = json.loads(shopping_file.read_text())
     tshirt = next(i for i in saved["categories"][0]["items"] if i["name"] == "T-Shirt")
     assert tshirt["type"] == "Tops"
-    assert b"Reassigned types for 7 items" in resp.data
+    assert b"Categorized 7 items" in resp.data
 
 
 def test_ai_categorize_shopping_route_ollama_down(client, monkeypatch):
@@ -857,7 +929,7 @@ def test_get_shopping_offers_missing_and_all_categorization_scopes(client, monke
     assert b"Categorize missing" in resp.data
     assert b'name="scope" value="all"' in resp.data
     assert b"Recategorize all" in resp.data
-    assert b"Existing type labels may be replaced" in resp.data
+    assert b"Existing subcategories may be replaced" in resp.data
 
 
 def test_get_shopping_shows_owned_count(client):

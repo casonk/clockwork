@@ -14,9 +14,9 @@ should change how future sessions work in this repo.
 
 ## Tests Can Write Live History
 
-- Some web tests redirect a list's data file but not its history file, so running pytest in
-  the live checkout appends fixture events to `config/*-history.jsonl`. Run the suite from an
-  exported copy (or a worktree), or redirect every `*_HISTORY_FILE` in the fixture.
+- Redirecting a list's data file does not redirect its history file, and the default is the
+  checkout's `config/`. `tests/conftest.py` redirects every `*_HISTORY_FILE` of the web app;
+  keep new history paths under that suffix so the fixture covers them.
 
 ## Lessons
 

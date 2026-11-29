@@ -97,6 +97,13 @@
     .category-selectors label { color: var(--muted); font-size: 12px; }
     .category-selectors select { display: block; width: 100%; margin-top: 3px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
     .filter-status { margin-top: 5px; color: var(--muted); font-size: 12px; }
+    .needed-filter {
+      display: flex; align-items: center; justify-content: center; gap: 9px;
+      min-height: 46px; margin-bottom: 10px; border: 1px solid var(--border);
+      border-radius: 8px; background: var(--surface); font-weight: 700; cursor: pointer;
+    }
+    .needed-filter input { width: 19px; height: 19px; accent-color: var(--accent); }
+    .needed-filter:has(input:checked) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
 
     /* ── Empty state ── */
     .empty-state {
@@ -447,11 +454,11 @@
     <form method="post" action="/shopping/ai-categorize" style="display:flex;gap:6px;flex-wrap:wrap;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" name="scope" value="missing" class="sync-btn"
-              {% if not ollama_available %}disabled title="Ollama not running"{% else %}title="Use AI to categorize only items without a type"{% endif %}>
+              {% if not ollama_available %}disabled title="Ollama not running"{% else %}title="Use AI to give unsorted items a category and subcategory"{% endif %}>
         ✦ Categorize missing
       </button>
       <button type="submit" name="scope" value="all" class="sync-btn"
-              {% if not ollama_available %}disabled title="Ollama not running"{% else %}title="Use AI to reconsider every item and replace existing types" onclick="return confirm('Recategorize every shopping item? Existing type labels may be replaced.')"{% endif %}>
+              {% if not ollama_available %}disabled title="Ollama not running"{% else %}title="Use AI to reconsider every item's subcategory" onclick="return confirm('Recategorize every shopping item? Existing subcategories may be replaced; sorted items stay in their category.')"{% endif %}>
         ↻ Recategorize all
       </button>
     </form>
@@ -607,6 +614,7 @@
 
 <main data-list-groups="shopping" data-total="{{ total }}">
   <div class="list-filters">
+    <label class="needed-filter" for="wanted-only"><input id="wanted-only" data-needed-only type="checkbox"> 🛍 Wanted only ({{ total - owned_count }})</label>
     <div class="category-selectors">
       <label for="category-filter">Category
         <select id="category-filter" data-category-filter>
@@ -651,7 +659,7 @@
       </summary>
       <div class="items">
       {% for item in group['items'] %}
-      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}">
+      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-needed="{{ 'false' if item.owned else 'true' }}">
         <form class="check-form" method="post" action="/shopping/toggle-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
