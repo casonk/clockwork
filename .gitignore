@@ -61,3 +61,6 @@ coverage.xml
 /.portfolio
 config/home-cards.json
 config/grandmaster-audit.jsonl
+
+# Local deployment-mode choice for the AI upscaler (see docs/deployment.md)
+config/deploy.local.env

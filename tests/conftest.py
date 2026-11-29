@@ -10,6 +10,19 @@ from pathlib import Path
 
 os.environ.setdefault("CLOCKWORK_TRIAGE", "0")
 
+# Git exports these to hooks, and the pre-push hook runs this suite. A test that builds its own
+# repository would otherwise act on this one: `git init` sets core.bare and `git add` replaces the index.
+for _name in (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+):
+    os.environ.pop(_name, None)
+
 
 import pytest  # noqa: E402
 

@@ -27,6 +27,10 @@ the web app can read status and outputs.
 
     <venv>/bin/python web/upscale.py run      # render until done or disk floor
     python3 web/upscale.py queue               # show what would be rendered
+
+Each render can instead run in a K3s pod: CLOCKWORK_UPSCALE_RENDERER names a
+launcher that replaces the ``upscale.py render-one`` child (web/upscale_pod.py,
+installed by deploy/deploy.sh --mode k3s up; see docs/deployment.md).
 """
 
 from __future__ import annotations
@@ -39,12 +43,13 @@ import math
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -549,6 +554,10 @@ def record_failure(source: Path, reason: str, path: Path | None = None) -> None:
 # render-one exit status: the GPU itself is unusable (driver/library mismatch after an update,
 # no device). It is the machine's fault, not the video's, so nothing is recorded against the file.
 GPU_UNAVAILABLE = 76
+# render-job exit status: this video failed to render; the reason is in the result file for the host to record.
+RENDER_FAILED = 65
+# A render-job whose launcher stops touching the heartbeat file for this long stops itself.
+HEARTBEAT_TIMEOUT_S = 60.0
 GPU_BACKOFF_MIN_S = 60.0
 GPU_BACKOFF_MAX_S = 3600.0
 
@@ -1193,10 +1202,29 @@ def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
     if needs_scratch(job) and not has_scratch_room(WORK_DIR, job, completed_bytes=chunk_bytes(job)):
         return ecu.REQUEUED
 
+    return render_leased(job, len(jobs), lambda reason: record_failure(job.source, reason))
+
+
+def render_leased(
+    job: Job,
+    queued: int,
+    on_failure: Callable[[str], Any],
+    *,
+    failure_status: int = 0,
+    heartbeat: Path | None = None,
+) -> int:
+    """Render ``job`` with the status file, pause and playback yields; returns an exit status.
+
+    ``on_failure`` receives the reason when the video itself fails, and the call
+    then returns ``failure_status``. With ``heartbeat``, the render also stops
+    when whoever launched it stops touching that file.
+    """
     renderer = Renderer()
     signal.signal(signal.SIGTERM, lambda _signum, _frame: renderer.stop())
     signal.signal(signal.SIGINT, lambda _signum, _frame: renderer.stop())
-    base = {"state": "idle", "queued": len(jobs), "finished": 0}
+    if heartbeat is not None:
+        threading.Thread(target=watch_heartbeat, args=(heartbeat, renderer), daemon=True).start()
+    base = {"state": "idle", "queued": queued, "finished": 0}
     progress = progress_reporter(job, {**base, "duty": renderer.throttle.duty})
 
     def cooling(
@@ -1228,7 +1256,162 @@ def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
         print(f"upscale failed for {job.source}: {exc}", file=sys.stderr)
         if is_gpu_unavailable(exc):
             return GPU_UNAVAILABLE
-        record_failure(job.source, str(exc))
+        on_failure(str(exc))
+        return failure_status
+    return 0
+
+
+def watch_heartbeat(
+    path: Path,
+    renderer: Any,
+    *,
+    timeout: float = HEARTBEAT_TIMEOUT_S,
+    interval: float = 2.0,
+    clock: Callable[[], float] = time.time,
+) -> None:
+    """Stop ``renderer`` once ``path`` goes stale: nobody is supervising this render any more."""
+    while not renderer.stopping:
+        try:
+            age = clock() - path.stat().st_mtime
+        except OSError:
+            age = float("inf")
+        if age > timeout:
+            print(f"no heartbeat from the launcher in {timeout:g}s; stopping", file=sys.stderr)
+            renderer.stop()
+            return
+        renderer.stop_event.wait(interval)
+
+
+def job_to_spec(job: Job, queued: int) -> str:
+    """A render job as JSON, so a renderer without the catalog can run it."""
+    return json.dumps(
+        {**asdict(job), "source": str(job.source), "output": str(job.output), "queued": queued}
+    )
+
+
+def job_from_spec(text: str) -> tuple[Job, int]:
+    spec = json.loads(text)
+    queued = int(spec.pop("queued", 0))
+    spec["source"], spec["output"] = Path(spec["source"]), Path(spec["output"])
+    return Job(**spec), queued
+
+
+def render_job(environ: Mapping[str, str] | None = None) -> int:
+    """Render the job in CLOCKWORK_UPSCALE_JOB (the entry point inside a render pod).
+
+    Needs neither the catalog nor the failure list: a failed video is reported
+    in the result file and exit status ``RENDER_FAILED``.
+    """
+    environ = os.environ if environ is None else environ
+    job, queued = job_from_spec(environ["CLOCKWORK_UPSCALE_JOB"])
+    result = Path(environ.get("CLOCKWORK_UPSCALE_RESULT_FILE", "/dev/termination-log"))
+    heartbeat = environ.get("CLOCKWORK_UPSCALE_HEARTBEAT_FILE")
+    return render_leased(
+        job,
+        queued,
+        lambda reason: result.write_text(reason[:4000]),
+        failure_status=RENDER_FAILED,
+        heartbeat=Path(heartbeat) if heartbeat else None,
+    )
+
+
+def confinement_problems(
+    environ: Mapping[str, str],
+    connect: Callable[..., Any] = socket.create_connection,
+) -> list[str]:
+    """What a render pod can do that it should not, or cannot do that it must.
+
+    Checks nothing unless CLOCKWORK_UPSCALE_SELFTEST_LIBRARY is set, which only
+    the pod launcher does: on the host there is nothing to confine.
+    """
+    library = environ.get("CLOCKWORK_UPSCALE_SELFTEST_LIBRARY")
+    if not library:
+        return []
+    root = Path(library)
+    problems = []
+    try:
+        next(root.iterdir(), None)
+    except OSError as exc:
+        problems.append(f"the library cannot be read: {exc}")
+    for folder, writable in ((root, False), (root / UPSCALED_DIR, True), (WORK_DIR, True)):
+        probe = folder / f".selftest-{os.getpid()}"
+        try:
+            probe.touch(exist_ok=False)
+        except OSError as exc:
+            if writable:
+                problems.append(f"{folder} is not writable: {exc}")
+        else:
+            probe.unlink()
+            if not writable:
+                problems.append(f"{folder} is writable; it must be mounted read-only")
+    api = environ.get("KUBERNETES_SERVICE_HOST")
+    if not api:
+        problems.append("no in-cluster address to test the network policy against")
+    else:
+        try:
+            connect((api, int(environ.get("KUBERNETES_SERVICE_PORT", "443"))), timeout=5).close()
+        except OSError:
+            pass
+        else:
+            problems.append("the pod can open a network connection; the policy is not applied")
+    return problems
+
+
+def selftest(work: Path) -> int:
+    """Render a short generated clip end to end and check the sensors the throttle relies on.
+
+    Proves the GPU, the model weights, the NVENC encoder and both temperature
+    readings work wherever this runs, without touching the library.
+    """
+    problems = [
+        name
+        for name, value in (("GPU", gpu_temperature()), ("CPU", cpu_temperature()))
+        if value is None
+    ]
+    if problems:
+        print(f"FAIL no {' or '.join(problems)} temperature: the throttle would not protect it")
+        return 1
+    confinement = confinement_problems(os.environ)
+    for problem in confinement:
+        print(f"FAIL {problem}")
+    if confinement:
+        return 1
+    source, output = work / "library" / "selftest.mp4", work / "library" / "selftest.out.mkv"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=24:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=2",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(source),
+        ],  # fmt: skip
+        check=True,
+    )
+    for model in (LIVE_ACTION_MODEL, ANIMATION_MODEL):
+        job = Job(source, output, 360, 1080, model, 2.0, "selftest")
+        Renderer(work_root=work / "chunks").render(job, lambda _frames, _fps: None)
+        height = probe_video(output)[1]
+        if height != 1080:
+            print(f"FAIL {model} rendered {height} lines, not 1080")
+            return 1
+        output.unlink()
+        print(f"ok   rendered with {model} and encoded with NVENC")
     return 0
 
 
@@ -1376,7 +1559,8 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
                         **base,
                         "state": "gpu-unavailable",
                         "next": job.title,
-                        "reason": "CUDA cannot initialise (driver/library mismatch? reboot)",
+                        "reason": "the GPU renderer is unavailable (driver/library mismatch "
+                        "or render pod problem; see the journal)",
                         "retry_at": time.strftime("%H:%M", time.localtime(time.time() + gpu_wait)),
                     }
                 )
@@ -1412,6 +1596,9 @@ def main(argv: list[str] | None = None) -> int:
     render_parser = sub.add_parser("render-one", help=argparse.SUPPRESS)
     render_parser.add_argument("source", type=Path)
     sub.add_parser("queue", help="list the render queue")
+    sub.add_parser("render-job", help=argparse.SUPPRESS)
+    selftest_parser = sub.add_parser("selftest", help="render a generated clip end to end")
+    selftest_parser.add_argument("--work", type=Path, default=Path("/tmp/upscale-selftest"))
     args = parser.parse_args(argv)
     if args.command == "queue":
         conn = ml.connect(args.db)
@@ -1424,6 +1611,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"  {job.source_height}p -> {job.target_height}p  {job.model:28} {job.source.name}"
             )
         return 0
+    if args.command == "render-job":
+        return render_job()
+    if args.command == "selftest":
+        return selftest(args.work)
     if args.command == "render-one":
         return render_one(args.root, args.db, args.min_free_gb, args.source)
     return run(args.root, args.db, args.min_free_gb, once=args.once)

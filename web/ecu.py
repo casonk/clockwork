@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -48,9 +49,10 @@ def run_render(
     source: Path,
 ) -> int:
     """Run one resumable render; ECU preemption and queue yield request a retry."""
+    # A configured launcher takes the same arguments as upscale.py and may run the render elsewhere.
+    launcher = shlex.split(os.environ.get("CLOCKWORK_UPSCALE_RENDERER", ""))
     render = [
-        sys.executable,
-        str(Path(__file__).with_name("upscale.py")),
+        *(launcher or [sys.executable, str(Path(__file__).with_name("upscale.py"))]),
         "--root",
         str(root),
         "--db",

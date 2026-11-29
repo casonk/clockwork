@@ -570,6 +570,10 @@ All settings are environment variables, documented with their defaults in
 service at `nice 19` / idle IO; the Manage page shows its progress and starts or
 stops it. `python3 web/upscale.py queue` lists what is left.
 
+Renders can run on the host (the default) or each in a K3s GPU pod, chosen with
+`deploy/deploy.sh`; the queue, ECU lease and web controls stay on the host either
+way. See [`docs/deployment.md`](docs/deployment.md).
+
 Paths are resolved inside `CLOCKWORK_WATCH_DIR` only; anything outside it or
 hidden returns 404.
 
