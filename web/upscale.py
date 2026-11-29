@@ -44,6 +44,7 @@ import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1189,6 +1190,40 @@ def wait_for_request(
             return
 
 
+def pending_requests(root: Path, db: Path) -> Callable[[], list[str]]:
+    """A reader of the requests the queue can act on, in request order.
+
+    A render yields to a request for another video, so a request nothing would render
+    (a deleted or finished video, a stray path) must not count: it would stop every
+    render at its first check. The catalog is read only when the lists change.
+    """
+    seen: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+    pending: list[str] = []
+
+    def read() -> list[str]:
+        nonlocal seen, pending
+        requests = load_priority()
+        lists = (tuple(requests), tuple(sorted(load_failed())))
+        if lists == seen:
+            return pending
+        planned: set[str] = set()
+        if requests:
+            try:
+                conn = ml.connect(db)
+                try:
+                    planned = {str(job.source) for job in plan_jobs(root, conn, lists[1], requests)}
+                finally:
+                    conn.close()
+            except (sqlite3.Error, OSError) as exc:
+                # Not the video's fault: keep the last answer and look again next time.
+                print(f"could not check the render requests: {exc}", file=sys.stderr)
+                return pending
+        seen, pending = lists, [item for item in requests if item in planned]
+        return pending
+
+    return read
+
+
 def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
     """Render one selected source under its ECU lease; 75 means replan the queue."""
     conn = ml.connect(db)
@@ -1202,7 +1237,12 @@ def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
     if needs_scratch(job) and not has_scratch_room(WORK_DIR, job, completed_bytes=chunk_bytes(job)):
         return ecu.REQUEUED
 
-    return render_leased(job, len(jobs), lambda reason: record_failure(job.source, reason))
+    return render_leased(
+        job,
+        len(jobs),
+        lambda reason: record_failure(job.source, reason),
+        requests=pending_requests(root, db),
+    )
 
 
 def render_leased(
@@ -1212,13 +1252,17 @@ def render_leased(
     *,
     failure_status: int = 0,
     heartbeat: Path | None = None,
+    requests: Callable[[], list[str]] | None = None,
 ) -> int:
     """Render ``job`` with the status file, pause and playback yields; returns an exit status.
 
     ``on_failure`` receives the reason when the video itself fails, and the call
     then returns ``failure_status``. With ``heartbeat``, the render also stops
-    when whoever launched it stops touching that file.
+    when whoever launched it stops touching that file. ``requests`` lists the
+    videos waiting to be rendered on demand; without it the request file is taken
+    as it is (a pod is given a list its launcher has already checked).
     """
+    requests = requests or load_priority
     renderer = Renderer()
     signal.signal(signal.SIGTERM, lambda _signum, _frame: renderer.stop())
     signal.signal(signal.SIGINT, lambda _signum, _frame: renderer.stop())
@@ -1244,7 +1288,7 @@ def render_leased(
     renderer.yield_requested = lambda current: bool(
         PAUSE_FILE.exists()
         or playback_active()
-        or ((requests := load_priority()) and requests[0] != str(current.source))
+        or ((waiting := requests()) and waiting[0] != str(current.source))
     )
     try:
         renderer.render(job, progress)

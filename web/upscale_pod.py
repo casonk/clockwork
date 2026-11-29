@@ -576,9 +576,11 @@ def render_one(
     if not kube.delete("-l", f"app={APP},role=render", timeout=60):
         return upscale.GPU_UNAVAILABLE
 
+    requests = upscale.pending_requests(root, db)
+
     def tick() -> None:
         beat(settings)
-        mirror_priority(settings, upscale.load_priority)
+        mirror_priority(settings, requests)
 
     manifest = job_manifest(
         f"render-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}",
