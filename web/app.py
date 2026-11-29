@@ -3487,11 +3487,18 @@ def _ollama_available() -> bool:
         return False
 
 
-def _ollama_generate(prompt: str, *, timeout: int = 180) -> str:
-    """POST to Ollama /api/generate and return the response text."""
+def _ollama_generate(prompt: str, *, timeout: int = 180, schema: dict | None = None) -> str:
+    """POST to Ollama /api/generate and return the response text.
+
+    With *schema*, the reply is constrained to that JSON schema and sampled at temperature 0.
+    """
     import urllib.request
 
-    payload = json.dumps({"model": _OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode()
+    body: dict = {"model": _OLLAMA_MODEL, "prompt": prompt, "stream": False}
+    if schema is not None:
+        body["format"] = schema
+        body["options"] = {"temperature": 0}
+    payload = json.dumps(body).encode()
     req = urllib.request.Request(
         f"{_OLLAMA_BASE}/api/generate",
         data=payload,
@@ -3540,48 +3547,141 @@ def save_shopping_rules(rules: dict) -> None:
     SHOPPING_RULES_FILE.write_text(json.dumps(rules, indent=2))
 
 
-def _ai_categorize(data: dict) -> tuple[int, str]:
-    """Ask the LLM to assign a grocery type to every uncategorized item.
+def _needs_grocery_type(item: dict, category_name: str) -> bool:
+    """Return True when an item has no real subcategory.
 
-    Updates *data* in-place, adding/updating a ``type`` field on each item.
-    Returns (items_updated, model_used).
+    A subcategory that only repeats the category name ("General" in General) counts as
+    missing, unless that name is a standard subcategory ("Produce" in Produce).
     """
-    all_items: list[dict] = [
-        {"name": item["name"], "category": cat["name"]}
-        for cat in data["categories"]
-        for item in cat["items"]
-        if not item.get("type")
+    label = str(item.get("type") or "").strip().casefold()
+    standard = {name.casefold() for name in _GROCERY_TYPE_OPTIONS}
+    return not label or (label == category_name.casefold() and label not in standard)
+
+
+def _grocery_categorize_request(
+    data: dict, pending: list[tuple[dict, dict]], type_names: list[str]
+) -> tuple[str, dict]:
+    """Return the (prompt, reply schema) asking for each pending item's category and type."""
+    pending_ids = {id(item) for _, item in pending}
+    category_names = [category["name"] for category in data["categories"]]
+    category_lines = []
+    for category in data["categories"]:
+        examples = [item["name"] for item in category["items"] if id(item) not in pending_ids]
+        listed = ", ".join(examples[:8]) or "(nothing sorted yet)"
+        category_lines.append(f"- {category['name']}: {listed}")
+    item_names = list(dict.fromkeys(item["name"] for _, item in pending))
+    item_lines = [
+        f"- {item['name']} (currently in {category['name']})" for category, item in pending
     ]
-    if not all_items:
-        return 0, _OLLAMA_MODEL
+    prompt = "\n".join(
+        [
+            "You sort a household shopping list. For every item choose its list category "
+            "and its subcategory.",
+            "",
+            "List categories, with items already in each:",
+            *category_lines,
+            "",
+            f"Subcategories: {', '.join(type_names)}",
+            "Household means cleaning, paper goods, batteries and other home supplies. "
+            "Personal Care means toiletries and hygiene.",
+            "Keep an item in its current category unless another category clearly fits it better.",
+            "",
+            "Items:",
+            *item_lines,
+        ]
+    )
+    entry = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "enum": item_names},
+            "category": {"type": "string", "enum": category_names},
+            "type": {"type": "string", "enum": type_names},
+        },
+        "required": ["name", "category", "type"],
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "minItems": len(item_names),
+                "maxItems": len(item_names),
+                "items": entry,
+            }
+        },
+        "required": ["items"],
+    }
+    return prompt, schema
 
-    names_csv = "\n".join(f"- {it['name']} (in {it['category']})" for it in all_items)
-    prompt = f"""\
-You are a grocery classification assistant.
 
-Classify each item below into exactly one type from this list:
-Meat, Seafood, Produce, Dairy, Bakery, Beverages, Spirits, Spices, Condiments, Pantry, Snacks, Frozen
+def _ai_categorize(data: dict) -> tuple[list[dict], list[str], str]:
+    """Ask the LLM to give every unsorted item a category and a subcategory.
 
-Items:
-{names_csv}
+    Only items without a real subcategory are touched; they may move to another
+    existing category. Updates *data* in-place.
+    Returns (changes, unresolved_item_names, model_used), where each change has
+    ``item``, ``source``, ``previous_type``, ``category`` and ``type``.
+    """
+    pending = [
+        (category, item)
+        for category in data["categories"]
+        for item in category["items"]
+        if _needs_grocery_type(item, category["name"])
+    ]
+    if not pending:
+        return [], [], _OLLAMA_MODEL
 
-Return ONLY a JSON object — no markdown, no explanation:
-{{"types": {{"Bread": "Bakery", "Chicken": "Meat", "Beer": "Spirits", ...}}}}
-"""
-    raw = _ollama_generate(prompt)
-    parsed = _extract_json(raw)
-    if not isinstance(parsed, dict) or "types" not in parsed:
-        raise ValueError(f"Unexpected model output: {raw[:200]}")
+    category_names = {category["name"].casefold() for category in data["categories"]}
+    types = {name.casefold(): name for name in _GROCERY_TYPE_OPTIONS}
+    for category in data["categories"]:
+        for item in category["items"]:
+            label = str(item.get("type") or "").strip()
+            if label and label.casefold() not in category_names:
+                types.setdefault(label.casefold(), label)
+    type_names = list(types.values())
 
-    type_map: dict[str, str] = {str(k).lower(): str(v) for k, v in parsed["types"].items()}
-    updated = 0
-    for cat in data["categories"]:
-        for item in cat["items"]:
-            t = type_map.get(item["name"].lower())
-            if t:
-                item["type"] = t
-                updated += 1
-    return updated, _OLLAMA_MODEL
+    changes: list[dict] = []
+    unresolved: list[str] = []
+    for offset in range(0, len(pending), _GROCERY_CATEGORIZE_BATCH):
+        batch = pending[offset : offset + _GROCERY_CATEGORIZE_BATCH]
+        prompt, schema = _grocery_categorize_request(data, batch, type_names)
+        raw = _ollama_generate(prompt, schema=schema)
+        parsed = _extract_json(raw)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+            raise ValueError(f"Unexpected model output: {raw[:200]}")
+        answers = {
+            str(entry.get("name", "")).casefold(): entry
+            for entry in parsed["items"]
+            if isinstance(entry, dict)
+        }
+        for source, item in batch:
+            answer = answers.get(item["name"].casefold(), {})
+            type_name = types.get(str(answer.get("type", "")).casefold())
+            if type_name is None:
+                unresolved.append(item["name"])
+                continue
+            wanted = str(answer.get("category", "")).casefold()
+            target = next((c for c in data["categories"] if c["name"].casefold() == wanted), source)
+            # Never create a duplicate name in the target; sort it where it is instead.
+            if target is not source and any(
+                entry["name"].casefold() == item["name"].casefold() for entry in target["items"]
+            ):
+                target = source
+            previous_type = str(item.get("type") or "")
+            changed, _ = _organize_list_item(
+                data, source["name"], item["name"], target["name"], type_name
+            )
+            if changed:
+                changes.append(
+                    {
+                        "item": item["name"],
+                        "source": source["name"],
+                        "previous_type": previous_type,
+                        "category": target["name"],
+                        "type": type_name,
+                    }
+                )
+    return changes, unresolved, _OLLAMA_MODEL
 
 
 def _ai_generate_rules(
@@ -3951,7 +4051,11 @@ _GROCERY_TYPE_OPTIONS = (
     "Pantry",
     "Snacks",
     "Frozen",
+    "Household",
+    "Personal Care",
 )
+# Items per categorize request, so a long unsorted list stays within one reply.
+_GROCERY_CATEGORIZE_BATCH = 30
 _SHOPPING_TYPE_OPTIONS = (
     "Tops",
     "Bottoms",
@@ -4287,18 +4391,33 @@ def groceries_ai_categorize():
         return redirect(url_for("groceries"))
     data = load_groceries()
     try:
-        count, model = _ai_categorize(data)
+        changes, unresolved, model = _ai_categorize(data)
     except Exception as exc:
         flash(f"AI categorize failed: {exc}", "error")
         return redirect(url_for("groceries"))
-    if count == 0:
-        flash("All items already have types — nothing to categorize.", "success")
-    else:
+    if changes:
         save_groceries(data)
+        for change in changes:
+            _log_event(
+                GROCERIES_HISTORY_FILE,
+                "organize",
+                item=change["item"],
+                category=change["category"],
+                detail=(
+                    f"{change['source']} / {change['previous_type'] or 'Uncategorized'}"
+                    f" → {change['category']} / {change['type']}"
+                ),
+            )
+        summary = ", ".join(f"{c['item']} → {c['category']} / {c['type']}" for c in changes)
         flash(
-            f"Assigned types to {count} item{'s' if count != 1 else ''} via {model}.",
+            f"Categorized {len(changes)} item{'s' if len(changes) != 1 else ''} "
+            f"via {model}: {summary}.",
             "success",
         )
+    if unresolved:
+        flash(f"{model} could not categorize: {', '.join(unresolved)}.", "error")
+    if not changes and not unresolved:
+        flash("Every item already has a subcategory — nothing to categorize.", "success")
     return redirect(url_for("groceries"))
 
 
