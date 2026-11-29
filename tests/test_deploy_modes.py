@@ -219,6 +219,56 @@ def test_the_image_build_refuses_uncommitted_source_unless_told_otherwise(tmp_pa
     assert "podman" in names(log)
 
 
+NVIDIA_KEY = "C95B321B61E88C1809C4F759DDCAE044F796ECB0"  # public fingerprint: gitleaks:allow
+
+
+def run_gpu_setup(tmp_path, *args, fingerprint=NVIDIA_KEY):
+    """Run the root script with every system command replaced; return the result and the recorded calls."""
+    bin_dir, log = tmp_path / "bin", tmp_path / "calls.log"
+    bin_dir.mkdir()
+    repo = "[nvidia-container-toolkit]\\ngpgcheck=0\\n[experimental]\\ngpgcheck=0\\n"
+    stubs = {
+        "id": "echo 0",
+        "curl": f'case "$*" in *.repo*) printf "{repo}" >"${{@: -1}}" ;; *) echo key >"${{@: -1}}" ;; esac',
+        "gpg": f'printf "pub:-:\\nfpr:::::::::{fingerprint}:\\nsub:-:\\nfpr:::::::::0000:\\n"',
+        "install": f'cp "$3" "{tmp_path / "installed.repo"}"',
+        "nvidia-smi": "",
+        "rpm": "",
+        "dnf": "",
+        "setsebool": "",
+        "systemctl": "",
+        "sleep": "",
+    }
+    for name, body in stubs.items():
+        _stub(bin_dir / name, log, name, body)
+    done = subprocess.run(
+        ["bash", str(REPO / "deploy" / "k3s" / "enable-gpu-runtime.sh"), *args],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+    return done, [name for name in names(log) if name not in ("id", "sleep")]
+
+
+def test_the_nvidia_repository_is_installed_with_package_signature_checks_on(tmp_path):
+    done, called = run_gpu_setup(tmp_path, "--repo-only")
+    assert done.returncode == 0, done.stderr
+    installed = (tmp_path / "installed.repo").read_text()
+    assert installed.count("gpgcheck=1") == 2 and "gpgcheck=0" not in installed
+    assert called == ["curl", "curl", "gpg", "rpm", "install"]
+
+
+def test_an_unexpected_signing_key_changes_nothing(tmp_path):
+    done, called = run_gpu_setup(tmp_path, fingerprint="1111")
+    assert done.returncode == 1 and "unexpected signing key" in done.stderr
+    assert not {"rpm", "install", "dnf", "setsebool", "systemctl"} & set(called)
+
+
+def test_the_key_and_signature_checks_are_in_place_before_the_package_is_installed(tmp_path):
+    _, called = run_gpu_setup(tmp_path)
+    assert called.index("rpm") < called.index("install") < called.index("dnf")
+
+
 def test_host_scripts_use_only_python_flags_that_exist_on_the_oldest_supported_python():
     # `python3 -P` is Python 3.11+; -I (isolated) exists everywhere and keeps the script directory off sys.path.
     # A line that runs inside the pod (kubectl exec, an image that pins its Python) may use -P.

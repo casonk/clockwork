@@ -49,7 +49,9 @@ launcher disappeared stops itself within a minute, and the next launcher removes
 
 1. Install the GPU runtime once (needs root; run it yourself with the full path):
    `sudo <repo>/deploy/k3s/enable-gpu-runtime.sh`. It installs NVIDIA's container toolkit, turns on the SELinux
-   boolean `container_use_devices` (this applies to all containers) and restarts K3s.
+   boolean `container_use_devices` (this applies to all containers) and restarts K3s. NVIDIA's repository file
+   leaves package signature checks off; the script turns them on and accepts only NVIDIA's key by fingerprint.
+   On a machine set up before that, `--repo-only` applies just this part.
 2. In the ECU's `config.toml` (under `~/.config/` in the ECU's own directory), set the `clockwork-upscale`
    consumer's `process = "clockwork/upscale-venv/bin/python"`, which matches the host venv and the pod.
 3. From the repository's main checkout (the drop-in records that path), with the changes committed:
