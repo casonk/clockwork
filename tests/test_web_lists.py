@@ -1697,6 +1697,55 @@ def test_torrent_search_marks_library_duplicates_and_add_rechecks_before_magneto
     assert sent == ["magnet:?xt=two"]
 
 
+def test_torrent_search_retries_a_joined_title_when_original_has_no_results(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        if query != "anchor man 2004":
+            return [
+                {
+                    "name": "Anchorman The Legend of Ron Burgundy 2004 1080p",
+                    "magnet": "magnet:?xt=urn:btih:" + "A" * 40,
+                    "seeders": 50,
+                }
+            ]
+        return []
+
+    monkeypatch.setattr(web_app, "_search_torrents_csv", fake_search)
+
+    response = client.get(
+        "/api/torrent-search?q=anchor%20man%202004&cat=Movies&title=anchor%20man&year=2004"
+    )
+
+    assert response.status_code == 200
+    assert calls == ["anchor man 2004", "anchorman 2004"]
+    assert response.get_json()["results"][0]["seeders"] == 50
+
+
+def test_torrent_search_does_not_retry_when_original_query_succeeds(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        return [{"name": "Hot Rod 2007", "magnet": "magnet:?xt=one", "seeders": 4}]
+
+    monkeypatch.setattr(web_app, "_search_torrents_csv", fake_search)
+
+    response = client.get(
+        "/api/torrent-search?q=Hot%20Rod%202007&cat=Movies&title=Hot%20Rod&year=2007"
+    )
+
+    assert response.status_code == 200
+    assert calls == ["Hot Rod 2007"]
+
+
 def test_episode_search_returns_only_releases_covering_the_requested_episode(
     client, tmp_path, monkeypatch
 ):
