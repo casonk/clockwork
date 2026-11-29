@@ -20,6 +20,7 @@ should change how future sessions work in this repo.
 
 ## Lessons
 
+- **Every wait in a pause-file consumer must acknowledge the pause.** The upscaler honoured an ECU pause in its other waits but not while idling for playback, so a scheduled GPU job that asked during a stream timed out and failed. When adding a waiting state, check the pause file inside it and test that a request made during that state is acknowledged.
 - A destructive library control must be limited to the same entries the page exposes. Resolve the
   target under its configured root without following symlinks, refuse the root itself, and before
   recursive deletion reject hidden, linked, special, or unsupported content the user could not

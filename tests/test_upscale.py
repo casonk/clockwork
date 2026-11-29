@@ -771,5 +771,31 @@ def test_playback_heartbeat_expires_and_background_waits(tmp_path, monkeypatch):
         {"queued": 2},
         active=lambda: next(active),
         sleep=lambda _seconds: None,
+        pause_file=tmp_path / "pause",
+        paused_file=tmp_path / "paused",
     )
     assert states == [{"queued": 2, "state": "playback"}]
+
+
+def test_a_lease_pause_is_acknowledged_during_playback(tmp_path, monkeypatch):
+    pause, paused = tmp_path / "pause", tmp_path / "paused"
+    pause.write_text(f"{os.getpid()}\n", encoding="ascii")
+    states, acknowledged = [], []
+    monkeypatch.setattr(upscale, "write_status", lambda state: states.append(state["state"]))
+
+    def sleep(_seconds):
+        if pause.exists():  # the requester sees the acknowledgement, then releases the pause
+            acknowledged.append(paused.exists())
+            pause.unlink()
+
+    active = iter([True, True, True, False])
+    assert upscale.wait_while_playing(
+        lambda: False,
+        {"queued": 2},
+        active=lambda: next(active),
+        sleep=sleep,
+        pause_file=pause,
+        paused_file=paused,
+    )
+    assert acknowledged == [True] and not paused.exists()
+    assert states == ["playback", "paused", "playback"]

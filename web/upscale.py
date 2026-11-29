@@ -1474,12 +1474,23 @@ def wait_while_playing(
     *,
     active: Callable[[], bool] = playback_active,
     sleep: Callable[[float], None] = time.sleep,
+    pause_file: Path = PAUSE_FILE,
+    paused_file: Path = PAUSED_FILE,
 ) -> bool:
-    """Keep background rendering idle while a browser playback heartbeat is fresh."""
+    """Keep background rendering idle while a browser playback heartbeat is fresh.
+
+    A lease pause requested meanwhile is still acknowledged: nothing is rendering, and a
+    requester that hears nothing gives up and fails its job."""
     if not active():
         return False
     write_status({**status, "state": "playback"})
     while active() and not should_stop():
+        if pause_file.exists():
+            wait_while_paused(
+                should_stop, status, pause_file=pause_file, paused_file=paused_file, sleep=sleep
+            )
+            if active() and not should_stop():
+                write_status({**status, "state": "playback"})
         sleep(2.0)
     return not should_stop()
 
