@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The background upscaler acknowledges a GPU lease pause while playback is active. It used to ignore the request until playback ended, so a scheduled GPU job that started during a stream failed after 180 seconds.
 - To Code is readable on a phone: each title gets its own line with larger controls below it, and the search box spans the width.
 - Shopping has a **Wanted only** filter, and To Code an **Open only** filter.
 - Shopping **Categorize missing** now gives each unsorted item both a category and a subcategory, offers your own subcategories plus `Personal Care`, and lists every change. **Recategorize all** changes only the subcategory of already sorted items.
