@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Shopping has a **Wanted only** filter, and To Code an **Open only** filter.
+- Shopping **Categorize missing** now gives each unsorted item both a category and a subcategory, offers your own subcategories plus `Personal Care`, and lists every change. **Recategorize all** changes only the subcategory of already sorted items.
 - Groceries has a **Needed only** filter that hides everything already stocked, and it stays on while you tick items off.
 - Groceries **Categorize** now gives each unsorted item both a category and a subcategory. A subcategory that only repeats the category name ("General" in General) counts as unsorted, `Household` and `Personal Care` are new subcategories, and the result message lists every change.
 - `GET /api/update-rate` reports the index page's effective update rate (shown on tachometer's latency page). `CLOCKWORK_STATUS_MAX_STALE=0` no longer starts the keep-warm thread, which only refreshed a cache that was never served.
