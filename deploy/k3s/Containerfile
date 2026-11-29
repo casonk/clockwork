@@ -1,0 +1,18 @@
+# The upscaler's render pod: ffmpeg, PyTorch and the renderer. The GPU driver libraries and nvidia-smi are
+# injected by the NVIDIA container runtime; the model weights and the library are mounted from the host.
+# Nothing here is version-pinned beyond the Python minor: traction-control's image refresh rebuilds it when the
+# base image, a Debian package or a Python package moves, and promotes only after verify-image.sh passes.
+FROM docker.io/library/python:3.13-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+# The path ends in clockwork/upscale-venv like the host venv, so one ECU consumer setting matches both.
+RUN python -m venv /opt/clockwork/upscale-venv \
+    && /opt/clockwork/upscale-venv/bin/pip install --no-cache-dir torch spandrel numpy
+WORKDIR /app
+COPY web ./web
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# The Job overrides this with the folder owner's uid.
+USER 10001:10001
+ENTRYPOINT ["/opt/clockwork/upscale-venv/bin/python", "/app/web/upscale.py"]
+CMD ["selftest"]

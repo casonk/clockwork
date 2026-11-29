@@ -475,3 +475,10 @@ should change how future sessions work in this repo.
 - The JSON API rejects cross-origin writes with 403. A script must first load the page (`GET /to-code`) with a cookie jar,
   read the CSRF token, and send it as `X-CSRF-Token`; items are matched by exact title, repository and category.
   The 403 is the guard working, not an outage.
+
+### 2026-11-29 — Git hooks export `GIT_DIR`, and the pre-push hook runs the tests
+
+- A test that created its own repository passed from a shell but, inside the pre-push hook, ran `git init` and
+  `git add` against this one: it set `core.bare=true` in the shared config, which broke the live checkout, and
+  replaced the worktree's index. `git -C <dir>` does not override `GIT_DIR`. `tests/conftest.py` removes the
+  repository variables; any script that runs Git against another repository must do the same.
