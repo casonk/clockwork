@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- To Code is readable on a phone: each title gets its own line with larger controls below it, and the search box spans the width.
 - Shopping has a **Wanted only** filter, and To Code an **Open only** filter.
 - Shopping **Categorize missing** now gives each unsorted item both a category and a subcategory, offers your own subcategories plus `Personal Care`, and lists every change. **Recategorize all** changes only the subcategory of already sorted items.
 - Groceries has a **Needed only** filter that hides everything already stocked, and it stays on while you tick items off.
