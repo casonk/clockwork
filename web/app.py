@@ -5301,6 +5301,39 @@ def _search_torrents_csv(query: str, limit: int = 20) -> list[dict]:
     return sorted(results, key=lambda r: r["seeders"], reverse=True)[:limit]
 
 
+def _joined_title_query_variants(query: str, title: str) -> tuple[str, ...]:
+    """Retry variants for a title accidentally split across a word boundary.
+
+    Torrent search is deliberately exact and ``anchor man`` therefore misses
+    releases filed as ``Anchorman``.  Keep the original query first, then join
+    one title boundary at a time while preserving a year or episode suffix.
+    This stays deterministic and much narrower than a fuzzy search.
+    """
+    if not title or query[: len(title)].casefold() != title.casefold():
+        return ()
+    suffix = query[len(title) :]
+    if suffix and not suffix[0].isspace():
+        return ()
+    variants = []
+    for boundary in re.finditer(r"\s+", title):
+        variant = title[: boundary.start()] + title[boundary.end() :] + suffix
+        if variant != query and variant not in variants:
+            variants.append(variant)
+    return tuple(variants)
+
+
+def _search_torrents_csv_with_title_retry(query: str, title: str) -> list[dict]:
+    """Search once as entered, then retry harmless word-boundary variants."""
+    results = _search_torrents_csv(query)
+    if results:
+        return results
+    for variant in _joined_title_query_variants(query, title):
+        results = _search_torrents_csv(variant)
+        if results:
+            return results
+    return []
+
+
 def _merge_torrent_results(*groups: list[dict], limit: int = 40) -> list[dict]:
     """Merge providers by info hash, preserving source precedence for duplicates."""
     seen: set[str] = set()
@@ -9829,7 +9862,7 @@ def torrent_search():
     if cat == "anime":
         results = _search_nyaa(q)
     else:
-        results = _search_torrents_csv(q)
+        results = _search_torrents_csv_with_title_retry(q, title)
         if cat == "tv shows":
             pirate_query = title if season is not None else q
             results = _merge_torrent_results(
