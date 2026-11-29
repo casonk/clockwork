@@ -10,7 +10,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
-- [ ] [manual:2026-11-29] **Switch the AI upscaler to K3s on this machine.** After merging: run `deploy/k3s/enable-gpu-runtime.sh` as root, set the ECU consumer's `process` to `clockwork/upscale-venv/bin/python`, then `deploy/deploy.sh --mode k3s up` (see `docs/deployment.md`). Afterwards confirm that a pause lease, playback and a web stop each end the render pod, and that `nvidia-smi` shows the pod's process under that name.
+- [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
 
 - [ ] [codecov:2026-11-20] **Raise patch coverage on PR #234: 57.1429% patched, 3 changed lines have no test coverage.** Files: web/app.py (2 missing, 0%), web/status_helpers.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:234, https://github.com/casonk/clockwork/pull/234#issuecomment-7048929628)
 - [ ] [codecov:2026-11-18] **Raise patch coverage on PR #221: 94.1176% patched, 2 changed lines have no test coverage.** Files: web/media_library.py (2 missing, 91.66%). Add tests for the uncovered lines. (codecov-pr:221, https://github.com/casonk/clockwork/pull/221#issuecomment-6970009577)
@@ -81,6 +81,8 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-29] **Switch the AI upscaler to K3s on this machine.** Switched 2026-11-29. A render completed in a pod, and a pause lease, playback (simulated signal) and the stop command each ended a running render pod; `nvidia-smi` showed the pod's process under the venv path the ECU consumer matches.
 
 - [x] [manual:2026-11-05] **Finances daily series** — a Month-end/Daily toggle on
   `/finances`; daily Schwab balances are rebuilt from order history and anchored to

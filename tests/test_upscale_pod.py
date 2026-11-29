@@ -287,6 +287,15 @@ def test_a_render_clears_old_jobs_then_sends_the_job_to_a_pod(tmp_path, monkeypa
     assert upscale.load_failed() == {}
 
 
+def test_the_pod_is_not_given_a_request_nothing_would_render(tmp_path, monkeypatch):
+    root, db, video, settings = _library(tmp_path, monkeypatch)
+    monkeypatch.setattr(upscale, "has_scratch_room", lambda *_a, **_k: True)
+    upscale.PRIORITY_FILE.write_text(json.dumps([str(tmp_path / "stray.mkv")]))
+    kube = FakeKube({"terminated": {"exitCode": 0, "reason": "Completed"}})
+    assert _render(root, db, video, settings, kube) == 0
+    assert json.loads(settings.priority.read_text()) == []
+
+
 def test_no_second_pod_is_started_while_an_old_one_cannot_be_removed(tmp_path, monkeypatch):
     root, db, video, settings = _library(tmp_path, monkeypatch)
     monkeypatch.setattr(upscale, "has_scratch_room", lambda *_a, **_k: True)

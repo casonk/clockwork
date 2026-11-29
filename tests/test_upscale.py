@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "web"))
 
@@ -411,6 +414,93 @@ def test_new_requests_move_ahead_of_older_requests_and_background_jobs(tmp_path)
 
     upscale.drop_request(hot_rod, priority)
     assert upscale.load_priority(priority) == [str(network)]
+
+
+def test_only_requests_the_queue_can_render_count(tmp_path, monkeypatch):
+    root, conn = _catalog(tmp_path)
+    jobs = upscale.plan_jobs(root, conn)
+    done, failed_job, waiting = jobs[0], jobs[1], jobs[2]
+    _touch(done.output)
+    priority, failed = tmp_path / "priority.json", tmp_path / "failed.json"
+    monkeypatch.setattr(upscale, "PRIORITY_FILE", priority)
+    monkeypatch.setattr(upscale, "FAILED_FILE", failed)
+    failed.write_text(json.dumps({str(failed_job.source): "broken"}))
+    stray = str(tmp_path / "gone" / "stray.mkv")
+    priority.write_text(
+        json.dumps([stray, str(done.source), str(failed_job.source), str(waiting.source)])
+    )
+    read = upscale.pending_requests(root, tmp_path / "lib.sqlite")
+
+    assert read() == [str(waiting.source)]
+    # A new request is picked up while a render is under way.
+    upscale.request_render(failed_job.source)
+    assert read() == [str(failed_job.source), str(waiting.source)]
+    priority.write_text(json.dumps([stray]))
+    assert read() == []
+
+
+def test_the_catalog_is_read_only_when_the_lists_change(tmp_path, monkeypatch):
+    root, conn = _catalog(tmp_path)
+    video = upscale.plan_jobs(root, conn)[0].source
+    upscale.request_render(video)
+    plans = []
+    real = upscale.plan_jobs
+    monkeypatch.setattr(upscale, "plan_jobs", lambda *a: plans.append(1) or real(*a))
+    read = upscale.pending_requests(root, tmp_path / "lib.sqlite")
+    assert read() == read() == [str(video)]
+    assert len(plans) == 1
+
+
+def test_an_unreadable_catalog_keeps_the_last_answer(tmp_path, monkeypatch):
+    root, conn = _catalog(tmp_path)
+    first, second = (job.source for job in upscale.plan_jobs(root, conn)[:2])
+    upscale.request_render(first)
+    read = upscale.pending_requests(root, tmp_path / "lib.sqlite")
+    assert read() == [str(first)]
+
+    def locked(_db):
+        raise sqlite3.OperationalError("database is locked")
+
+    connect = upscale.ml.connect
+    monkeypatch.setattr(upscale.ml, "connect", locked)
+    upscale.request_render(second)
+    assert read() == [str(first)]
+    monkeypatch.setattr(upscale.ml, "connect", connect)
+    assert read() == [str(second), str(first)]
+
+
+@pytest.mark.parametrize("stray_only", [True, False])
+def test_a_render_yields_to_a_waiting_request_but_not_to_a_stray_one(
+    tmp_path, monkeypatch, stray_only
+):
+    root, conn = _catalog(tmp_path)
+    current, other = upscale.plan_jobs(root, conn)[:2]
+    priority = tmp_path / "priority.json"
+    monkeypatch.setattr(upscale, "PRIORITY_FILE", priority)
+    monkeypatch.setattr(upscale, "PAUSE_FILE", tmp_path / "pause")
+    monkeypatch.setattr(upscale, "playback_active", lambda: False)
+    monkeypatch.setattr(upscale, "write_status", lambda *_a, **_k: None)
+    stray = str(tmp_path / "stray.mkv")
+    priority.write_text(json.dumps([stray] if stray_only else [stray, str(other.source)]))
+    asked = []
+
+    class Renderer:
+        def __init__(self):
+            self.throttle = type("Throttle", (), {"duty": 1.0})()
+            self.stop_event = None
+
+        def stop(self):
+            pass
+
+        def render(self, job, _progress):
+            asked.append(self.yield_requested(job))
+
+    monkeypatch.setattr(upscale, "Renderer", Renderer)
+    monkeypatch.setattr(upscale, "progress_reporter", lambda *_a: None)
+    monkeypatch.setattr(upscale.signal, "signal", lambda *_a: None)
+    monkeypatch.setattr(upscale, "has_scratch_room", lambda *_a, **_k: True)
+    assert upscale.render_one(root, tmp_path / "lib.sqlite", 0, current.source) == 0
+    assert asked == [not stray_only]
 
 
 def test_batch_requests_preempt_old_requests_and_keep_input_order(tmp_path):

@@ -42,6 +42,21 @@ def _isolated_list_history(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_upscale_lists(tmp_path_factory, monkeypatch):
+    """Keep render requests and failures out of the checkout, for each loaded copy of the upscaler.
+
+    A test's request left in the live list once stopped every background render.
+    """
+    directory = tmp_path_factory.mktemp("upscale-lists")
+    upscaler = _WEB_APP.parent / "upscale.py"
+    for module in list(sys.modules.values()):
+        source = getattr(module, "__file__", None)
+        if source and Path(source) == upscaler:
+            monkeypatch.setattr(module, "PRIORITY_FILE", directory / "priority.json")
+            monkeypatch.setattr(module, "FAILED_FILE", directory / "failed.json")
+
+
+@pytest.fixture(autouse=True)
 def _isolated_portfolio_site(tmp_path_factory, monkeypatch):
     """Resolve the portfolio site from an empty store, never this machine's real one."""
     monkeypatch.setenv("PORTFOLIO_STORE", str(tmp_path_factory.mktemp("portfolio-store")))

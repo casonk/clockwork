@@ -483,3 +483,10 @@ should change how future sessions work in this repo.
   `git add` against this one: it set `core.bare=true` in the shared config, which broke the live checkout, and
   replaced the worktree's index. `git -C <dir>` does not override `GIT_DIR`. `tests/conftest.py` removes the
   repository variables; any script that runs Git against another repository must do the same.
+
+### 2026-11-29 — A queue entry nothing can serve must not block the queue
+
+- Three test paths left in the live render request list made every background render yield at its first check for
+  about two weeks: the service stayed active, leases ran, and nothing reported a failure. Act only on entries the
+  queue can serve, and treat repeated attempts that save no progress as a fault. `tests/conftest.py` redirects the
+  request and failure lists.
