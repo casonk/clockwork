@@ -58,6 +58,15 @@
       header { align-items: flex-start; flex-direction: column; }
       .add-item { align-items: stretch; flex-direction: column; }
       .add-item button { width: 100%; }
+      .filters input[type="search"] { flex-basis: 100%; }
+      main { padding-inline: 8px; }
+      .subcategory { margin-inline: 4px; }
+      .items { padding-inline: 8px; }
+      /* Title on its own line, controls on the line below. */
+      .item { flex-wrap: wrap; gap: 6px 5px; padding: 8px 0; }
+      .item-title { flex-basis: calc(100% - 48px); }
+      .item button, .item select.priority { min-width: 38px; min-height: 38px; }
+      .age-badge { margin-right: auto; }
     }
   </style>
 </head>
