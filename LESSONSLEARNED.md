@@ -12,6 +12,12 @@ should change how future sessions work in this repo.
 - Keep entries concise and action-oriented.
 - Do not use this file for transient status updates or full session logs.
 
+## Tests Can Write Live History
+
+- Some web tests redirect a list's data file but not its history file, so running pytest in
+  the live checkout appends fixture events to `config/*-history.jsonl`. Run the suite from an
+  exported copy (or a worktree), or redirect every `*_HISTORY_FILE` in the fixture.
+
 ## Lessons
 
 - A destructive library control must be limited to the same entries the page exposes. Resolve the

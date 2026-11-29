@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const priorityFilter = root.querySelector('[data-priority-filter]');
   const inPersonOnly = root.querySelector('[data-in-person-only]');
   const readyOnly = root.querySelector('[data-ready-only]');
+  const neededOnly = root.querySelector('[data-needed-only]');
   const empty = root.querySelector('[data-filter-empty]');
   const status = root.querySelector('[data-filter-status]');
   const storageKey = `clockwork:${root.dataset.listGroups}:open-groups`;
@@ -28,7 +29,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Row actions are full-page posts; keep the filters across the reload.
   const filterKey = `clockwork:${root.dataset.listGroups}:filters`;
   const textFilters = { category: categoryFilter, type: typeFilter, query: search, priority: priorityFilter };
-  const checkFilters = { starred: favoritesOnly, inPerson: inPersonOnly, ready: readyOnly };
+  const checkFilters = { starred: favoritesOnly, inPerson: inPersonOnly, ready: readyOnly, needed: neededOnly };
 
   function saveFilters() {
     const state = {};
@@ -86,8 +87,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const selectedPriority = priorityFilter ? priorityFilter.value : '';
     const inPerson = inPersonOnly?.checked || false;
     const ready = readyOnly?.checked || false;
-    const active = Boolean(selectedCategory || selectedType || query || starred || selectedPriority || inPerson || ready);
-    const narrowItems = Boolean(selectedType || query || starred || selectedPriority || inPerson || ready);
+    const needed = neededOnly?.checked || false;
+    const narrowItems = Boolean(selectedType || query || starred || selectedPriority || inPerson || ready || needed);
+    const active = Boolean(selectedCategory || narrowItems);
     let visible = 0;
 
     for (const category of categories) {
@@ -105,7 +107,8 @@ document.addEventListener('DOMContentLoaded', () => {
             (!starred || item.dataset.favorite === 'true') &&
             (!selectedPriority || item.dataset.priority === selectedPriority) &&
             (!inPerson || item.dataset.inPerson === 'true') &&
-            (!ready || item.dataset.ready === 'true');
+            (!ready || item.dataset.ready === 'true') &&
+            (!needed || item.dataset.needed === 'true');
           item.hidden = !show;
           if (show) groupVisible += 1;
         }
@@ -144,6 +147,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (priorityFilter) priorityFilter.addEventListener('change', applyFilters);
   if (inPersonOnly) inPersonOnly.addEventListener('change', applyFilters);
   if (readyOnly) readyOnly.addEventListener('change', applyFilters);
+  if (neededOnly) neededOnly.addEventListener('change', applyFilters);
   for (const select of root.querySelectorAll('form[data-autosubmit] select')) {
     select.addEventListener('change', () => select.form.requestSubmit());
   }

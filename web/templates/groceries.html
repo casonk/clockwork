@@ -105,6 +105,13 @@
     .category-selectors select { display: block; width: 100%; margin-top: 3px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
     .favorites-filter { display: inline-flex; align-items: center; gap: 7px; margin-top: 7px; color: var(--muted); cursor: pointer; font-size: 12px; }
     .favorites-filter input { accent-color: var(--yellow); }
+    .needed-filter {
+      display: flex; align-items: center; justify-content: center; gap: 9px;
+      min-height: 46px; margin-bottom: 10px; border: 1px solid var(--border);
+      border-radius: 8px; background: var(--surface); font-weight: 700; cursor: pointer;
+    }
+    .needed-filter input { width: 19px; height: 19px; accent-color: var(--accent); }
+    .needed-filter:has(input:checked) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
     .rules-panel {
       margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--border);
       border-radius: 10px; background: var(--surface);
@@ -483,7 +490,7 @@
     <form method="post" action="/groceries/ai-categorize">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="sync-btn"
-              {% if not ollama_available %}disabled title="Ollama not running"{% else %}title="Use AI to assign a type label to every item"{% endif %}>
+              {% if not ollama_available %}disabled title="Ollama not running"{% else %}title="Use AI to give unsorted items a category and subcategory"{% endif %}>
         ✦ Categorize
       </button>
     </form>
@@ -694,6 +701,7 @@
   </details>
 
   <div class="search-row">
+    <label class="needed-filter" for="needed-only"><input id="needed-only" data-needed-only type="checkbox"> 🛒 Needed only ({{ total - stocked }})</label>
     <div class="category-selectors">
       <label for="category-filter">Category
         <select id="category-filter" data-category-filter>
@@ -741,7 +749,7 @@
       </summary>
       <div class="items">
       {% for item in group['items'] %}
-      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-favorite="{{ 'true' if item.favorite else 'false' }}">
+      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-favorite="{{ 'true' if item.favorite else 'false' }}" data-needed="{{ 'false' if item.stocked else 'true' }}">
         <form class="check-form" method="post" action="/groceries/toggle-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">

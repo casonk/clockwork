@@ -134,7 +134,7 @@ def intake_db(tmp_path):
 
 
 @pytest.fixture()
-def client(populated_groceries, rules_file, monkeypatch):
+def client(populated_groceries, rules_file, tmp_path, monkeypatch):
     """Flask test client with grocery/rules files redirected to temp paths.
 
     Ollama availability is stubbed False by default so GET /groceries never
@@ -142,6 +142,7 @@ def client(populated_groceries, rules_file, monkeypatch):
     override this via their own monkeypatch.setattr call.
     """
     monkeypatch.setattr(web_app, "INTAKE_DB", Path("/nonexistent/intake.db"))
+    monkeypatch.setattr(web_app, "GROCERIES_HISTORY_FILE", tmp_path / "client-history.jsonl")
     monkeypatch.setattr(web_app, "_ollama_available", lambda: False)
     web_app.app.config["TESTING"] = True
     web_app.app.config["SECRET_KEY"] = "test-secret"
@@ -397,49 +398,107 @@ def test_sync_ignores_rejected_alias_even_if_still_in_active_rules(
 # _ai_categorize
 # ---------------------------------------------------------------------------
 
-_CATEGORIZE_RESPONSE = json.dumps(
-    {
-        "types": {
-            "Eggs": "Dairy",
-            "Milk": "Beverages",
-            "Bread": "Bakery",
-            "Beer": "Spirits",
-            "Pop": "Beverages",
-        }
-    }
-)
+
+def _categorize_reply(*entries):
+    return json.dumps({"items": [{"name": n, "category": c, "type": t} for n, c, t in entries]})
 
 
-def test_ai_categorize_applies_types(sample_data, monkeypatch):
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: _CATEGORIZE_RESPONSE)
-    count, model = web_app._ai_categorize(sample_data)
-    items = {i["name"]: i for c in sample_data["categories"] for i in c["items"]}
-    assert items["Eggs"]["type"] == "Dairy"
-    assert items["Bread"]["type"] == "Bakery"
-    assert items["Beer"]["type"] == "Spirits"
-    assert count == 5
-
-
-def test_ai_categorize_skips_already_typed(sample_data, monkeypatch):
-    # Pre-type one item
-    sample_data["categories"][0]["items"][0]["type"] = "Dairy"
-    response = json.dumps(
-        {"types": {"Milk": "Beverages", "Bread": "Bakery", "Beer": "Spirits", "Pop": "Beverages"}}
+def test_ai_categorize_sets_category_and_type(sample_data, monkeypatch):
+    sample_data["categories"].append(
+        {"name": "General", "items": [{"name": "Mezcal", "stocked": False}]}
     )
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: response)
-    count, _ = web_app._ai_categorize(sample_data)
-    assert count == 4  # Eggs was already typed, skipped in prompt
+    monkeypatch.setattr(
+        web_app,
+        "_ollama_generate",
+        lambda *a, **kw: _categorize_reply(("Mezcal", "Drinks", "Spirits")),
+    )
+    changes, unresolved, model = web_app._ai_categorize(sample_data)
+    moved = web_app._find_category(sample_data, "Drinks")["items"][-1]
+    assert moved == {"name": "Mezcal", "stocked": False, "type": "Spirits"}
+    assert web_app._find_category(sample_data, "General")["items"] == []
+    assert [c["item"] for c in changes] == ["Mezcal"]
+    assert "Eggs" in unresolved
+    assert model
 
 
-def test_ai_categorize_returns_zero_when_all_typed(sample_data, monkeypatch):
+def test_ai_categorize_redoes_type_that_repeats_category(monkeypatch):
+    data = {
+        "categories": [
+            {"name": "General", "items": [{"name": "Bleach", "type": "General"}]},
+            {"name": "Produce", "items": [{"name": "Kale", "type": "Produce"}]},
+        ]
+    }
+    seen = []
+
+    def reply(prompt, **kw):
+        seen.append(kw["schema"]["properties"]["items"]["items"]["properties"])
+        return _categorize_reply(("Bleach", "General", "Household"))
+
+    monkeypatch.setattr(web_app, "_ollama_generate", reply)
+    changes, unresolved, _ = web_app._ai_categorize(data)
+    assert data["categories"][0]["items"][0]["type"] == "Household"
+    assert [c["item"] for c in changes] == ["Bleach"]
+    assert unresolved == []
+    assert seen[0]["name"]["enum"] == ["Bleach"]
+    assert "General" not in seen[0]["type"]["enum"]
+
+
+def test_ai_categorize_rejects_unknown_type_and_keeps_unknown_category(monkeypatch):
+    data = {"categories": [{"name": "General", "items": [{"name": "AA"}, {"name": "Soap"}]}]}
+    monkeypatch.setattr(
+        web_app,
+        "_ollama_generate",
+        lambda *a, **kw: _categorize_reply(
+            ("AA", "General", "General"), ("Soap", "Nowhere", "Personal Care")
+        ),
+    )
+    changes, unresolved, _ = web_app._ai_categorize(data)
+    assert unresolved == ["AA"]
+    assert [(c["item"], c["category"]) for c in changes] == [("Soap", "General")]
+
+
+def test_ai_categorize_does_not_duplicate_a_name_in_the_target(monkeypatch):
+    data = {
+        "categories": [
+            {"name": "General", "items": [{"name": "Lime"}]},
+            {"name": "Flavor", "items": [{"name": "Lime", "type": "Produce"}]},
+        ]
+    }
+    monkeypatch.setattr(
+        web_app,
+        "_ollama_generate",
+        lambda *a, **kw: _categorize_reply(("Lime", "Flavor", "Produce")),
+    )
+    web_app._ai_categorize(data)
+    assert [len(c["items"]) for c in data["categories"]] == [1, 1]
+    assert data["categories"][0]["items"][0]["type"] == "Produce"
+
+
+def test_ai_categorize_batches_long_lists(monkeypatch):
+    names = [f"Item {n}" for n in range(web_app._GROCERY_CATEGORIZE_BATCH + 1)]
+    data = {"categories": [{"name": "Food", "items": [{"name": n} for n in names]}]}
+    sizes = []
+
+    def reply(prompt, **kw):
+        batch = kw["schema"]["properties"]["items"]["items"]["properties"]["name"]["enum"]
+        sizes.append(len(batch))
+        return _categorize_reply(*((n, "Food", "Pantry") for n in batch))
+
+    monkeypatch.setattr(web_app, "_ollama_generate", reply)
+    changes, unresolved, _ = web_app._ai_categorize(data)
+    assert sizes == [web_app._GROCERY_CATEGORIZE_BATCH, 1]
+    assert len(changes) == len(names)
+    assert unresolved == []
+
+
+def test_ai_categorize_returns_nothing_when_all_typed(sample_data, monkeypatch):
     for cat in sample_data["categories"]:
         for item in cat["items"]:
-            item["type"] = "Produce"
+            item["type"] = "Pantry"
     called = []
     monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: called.append(1) or "{}")
-    count, _ = web_app._ai_categorize(sample_data)
-    assert count == 0
-    assert called == []  # LLM never called
+    changes, unresolved, _ = web_app._ai_categorize(sample_data)
+    assert (changes, unresolved, called) == ([], [], [])
 
 
 def test_ai_categorize_raises_on_bad_json(sample_data, monkeypatch):
@@ -584,6 +643,14 @@ def test_get_groceries_shows_items(client):
     assert b'<details class="category"' in resp.data
     assert b'<details class="subcategory" data-type="Uncategorized"' in resp.data
     assert b"list-groups.js" in resp.data
+
+
+def test_get_groceries_offers_needed_only_filter(client):
+    resp = client.get("/groceries")
+    assert b"data-needed-only" in resp.data
+    assert b"Needed only (5)" in resp.data
+    assert resp.data.count(b'data-needed="true"') == 5
+    assert resp.data.count(b'data-needed="false"') == 1
 
 
 def test_category_views_group_by_type_with_needed_items_first(sample_data):
@@ -898,7 +965,11 @@ def test_sync_intake_route_no_matches_flashes_info(client, groceries_file, monke
 
 def test_ai_categorize_route_applies_types(client, groceries_file, monkeypatch):
     monkeypatch.setattr(web_app, "_ollama_available", lambda: True)
-    monkeypatch.setattr(web_app, "_ollama_generate", lambda *a, **kw: _CATEGORIZE_RESPONSE)
+    monkeypatch.setattr(
+        web_app,
+        "_ollama_generate",
+        lambda *a, **kw: _categorize_reply(("Eggs", "Food", "Dairy")),
+    )
     resp = client.post(
         "/groceries/ai-categorize",
         headers={"Origin": "http://localhost"},
@@ -909,7 +980,11 @@ def test_ai_categorize_route_applies_types(client, groceries_file, monkeypatch):
     food = next(c for c in data["categories"] if c["name"] == "Food")
     eggs = next(i for i in food["items"] if i["name"] == "Eggs")
     assert eggs.get("type") == "Dairy"
-    assert b"Assigned" in resp.data or b"types" in resp.data
+    assert "Eggs → Food / Dairy".encode() in resp.data
+    assert b"could not categorize" in resp.data
+    history = web_app._read_history(web_app.GROCERIES_HISTORY_FILE)
+    assert history[0]["action"] == "organize"
+    assert history[0]["detail"] == "Food / Uncategorized → Food / Dairy"
 
 
 def test_ai_categorize_route_ollama_down(client, monkeypatch):
