@@ -1026,6 +1026,24 @@ def test_to_code_list_renders_grouped_repositories_and_accepts_backlog_items(cli
     }
 
 
+def test_to_code_list_offers_open_only_filter(client, list_files):
+    for title in ("Still open", "Finished"):
+        client.post(
+            "/to-code/add-item",
+            data={"category": "util", "repo": "clockwork", "item": title},
+            headers={"Origin": "http://localhost"},
+        )
+    client.post(
+        "/to-code/toggle-item",
+        data={"category": "util", "repo": "clockwork", "item": "Finished"},
+        headers={"Origin": "http://localhost"},
+    )
+    resp = client.get("/to-code")
+    assert b"Open only (1)" in resp.data
+    assert resp.data.count(b'data-needed="true"') == 1
+    assert resp.data.count(b'data-needed="false"') == 1
+
+
 def test_to_code_form_suggests_repositories_named_in_the_environment(client, monkeypatch):
     assert "extra-repo" not in client.get("/to-code").get_data(as_text=True)
 
@@ -1239,6 +1257,10 @@ def test_to_watch_renders_torrent_and_library_controls(client, list_files):
     assert 'data-year="2004" data-category="Movies"' in html
     assert "checkLibrary(libBtn, false)" in html
     assert "link.href = available.url" in html
+    assert 'data-lookup-kind="movies"' in html
+    assert 'data-lookup-query="Napoleon Dynamite 2004"' in html
+    assert html.count("list-lookups.js") == 1
+    assert html.count("Waiting to look online…") == 1
 
 
 def test_to_watch_page_renders_suggestions_as_unverified_hints(client, list_files):
@@ -1418,6 +1440,31 @@ def test_read_and_listen_render_library_controls(client, page):
     assert "/api/media/" in html
 
 
+def test_to_listen_renders_automatic_music_lookup(client, list_files):
+    list_files["LISTEN_LIST_FILE"].write_text(
+        json.dumps(
+            {
+                "categories": [
+                    {
+                        "name": "Albums",
+                        "items": [
+                            {"title": "Kind of Blue", "year": 1959, "watched": False},
+                            {"title": "Blue Train", "watched": True},
+                        ],
+                    }
+                ]
+            }
+        )
+    )
+
+    html = client.get("/to-listen").get_data(as_text=True)
+
+    assert 'data-lookup-kind="music"' in html
+    assert 'data-lookup-query="Kind of Blue 1959"' in html
+    assert html.count("list-lookups.js") == 1
+    assert html.count("Waiting to look online…") == 1
+
+
 def test_watch_check_finds_titles_filed_under_movies(client, tmp_path, monkeypatch):
     (tmp_path / "movies" / "Napoleon Dynamite (2004)").mkdir(parents=True)
     (tmp_path / "shows").mkdir()
@@ -1493,6 +1540,59 @@ def test_watch_check_matches_titles_regardless_of_word_spacing(client, tmp_path,
     assert matches["Hotrod"]["match"] == "Hot Rod (2007)"
     assert matches["House of dragons"]["match"] == "House of the Dragon (2022)"
     assert matches["Space"]["found"] is False
+
+
+def test_watch_check_matches_joined_words_and_release_conjunctions(client, tmp_path, monkeypatch):
+    anchorman = tmp_path / "Anchorman.The.Legend.of.Ron.Burgundy.2004.1080p.mkv"
+    anchorman.write_bytes(b"movie")
+    ed_edd = tmp_path / "ED, EDD n EDDY (1999-2009) - Complete ANIMATED TV Series, S01-S06 - 1080p"
+    ed_edd.mkdir()
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+
+    resp = client.post(
+        "/api/watch-check",
+        json={
+            "titles": [
+                {"title": "anchor man", "category": "Movies"},
+                {"title": "ed edd and eddy", "category": "TV Shows"},
+            ]
+        },
+        headers={"X-CSRF-Token": _csrf(client, "/api/watch")},
+    )
+
+    matches = resp.get_json()["matches"]
+    assert matches["anchor man"]["found"] is True
+    assert matches["anchor man"]["match"] == anchorman.name
+    assert matches["ed edd and eddy"]["found"] is True
+    assert matches["ed edd and eddy"]["match"] == ed_edd.name
+
+
+def test_watch_check_uses_saved_release_title_for_alternate_spelling(client, tmp_path, monkeypatch):
+    movie = tmp_path / "movies" / "War" / "Inglourious Basterds (2009)"
+    movie.mkdir(parents=True)
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+
+    response = client.post(
+        "/api/watch-check",
+        json={
+            "titles": [
+                {
+                    "title": "inglorious bastards",
+                    "release_title": "Inglourious Basterds",
+                    "category": "Movies",
+                }
+            ]
+        },
+        headers={"X-CSRF-Token": _csrf(client, "/api/watch")},
+    )
+
+    assert response.get_json()["results"][0] == {
+        "found": True,
+        "match": "Inglourious Basterds (2009)",
+        "url": "/library/title/movies/War/Inglourious%20Basterds%20(2009)",
+    }
 
 
 def test_watch_check_suggests_near_misses_without_calling_them_found(client, tmp_path, monkeypatch):
@@ -1677,6 +1777,93 @@ def test_torrent_search_marks_library_duplicates_and_add_rechecks_before_magneto
     )
     assert missing.status_code == 200
     assert sent == ["magnet:?xt=two"]
+
+
+def test_torrent_search_retries_a_joined_title_when_original_has_no_results(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        if query != "anchor man 2004":
+            return [
+                {
+                    "name": "Anchorman The Legend of Ron Burgundy 2004 1080p",
+                    "magnet": "magnet:?xt=urn:btih:" + "A" * 40,
+                    "seeders": 50,
+                }
+            ]
+        return []
+
+    monkeypatch.setattr(web_app, "_search_torrents_csv", fake_search)
+
+    response = client.get(
+        "/api/torrent-search?q=anchor%20man%202004&cat=Movies&title=anchor%20man&year=2004"
+    )
+
+    assert response.status_code == 200
+    assert calls == ["anchor man 2004", "anchorman 2004"]
+    assert response.get_json()["results"][0]["seeders"] == 50
+
+
+def test_torrent_add_remembers_the_selected_release_title(
+    client, list_files, tmp_path, monkeypatch
+):
+    list_files["WATCH_LIST_FILE"].write_text(
+        json.dumps(
+            {
+                "categories": [
+                    {
+                        "name": "Movies",
+                        "items": [{"title": "inglorious bastards", "watched": False}],
+                    }
+                ]
+            }
+        )
+    )
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    monkeypatch.setattr(web_app, "_proxy_to_magneto", lambda _magnet, _host: (True, ""))
+
+    response = client.post(
+        "/api/torrent-add",
+        json={
+            "magnet": "magnet:?xt=alternate-spelling",
+            "name": "Inglourious.Basterds.2009.1080p.BluRay.mkv",
+            "title": "inglorious bastards",
+            "category": "Movies",
+        },
+        headers={"X-CSRF-Token": _csrf(client, "/api/watch")},
+    )
+
+    assert response.status_code == 200
+    saved = json.loads(list_files["WATCH_LIST_FILE"].read_text())
+    assert saved["categories"][0]["items"][0]["release_title"] == "Inglourious Basterds"
+    assert 'data-release-title="Inglourious Basterds"' in client.get("/to-watch").get_data(
+        as_text=True
+    )
+
+
+def test_torrent_search_does_not_retry_when_original_query_succeeds(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        return [{"name": "Hot Rod 2007", "magnet": "magnet:?xt=one", "seeders": 4}]
+
+    monkeypatch.setattr(web_app, "_search_torrents_csv", fake_search)
+
+    response = client.get(
+        "/api/torrent-search?q=Hot%20Rod%202007&cat=Movies&title=Hot%20Rod&year=2007"
+    )
+
+    assert response.status_code == 200
+    assert calls == ["Hot Rod 2007"]
 
 
 def test_episode_search_returns_only_releases_covering_the_requested_episode(
@@ -2805,8 +2992,8 @@ def test_auto_file_completed_series_fills_existing_show_folders_only(tmp_path, m
 
     monkeypatch.setattr(web_app, "_completed_local_torrents", boom)
 
-    first = web_app.auto_file_completed_series()
-    second = web_app.auto_file_completed_series()
+    first = web_app.auto_file_completed_downloads()
+    second = web_app.auto_file_completed_downloads()
 
     target = library / "shows" / "Joe Pickett (2021)" / "Season 02" / episode.name
     assert target.resolve() == episode
@@ -2814,6 +3001,114 @@ def test_auto_file_completed_series_fills_existing_show_folders_only(tmp_path, m
     assert second["linked"] == []
     assert not (library / "shows" / "Brand New Show").exists()
     assert any("magneto status unavailable" in e for e in first["errors"])
+
+
+def _orphan_setup(tmp_path, monkeypatch, torrents):
+    downloads = tmp_path / "downloads"
+    library = tmp_path / "watch"
+    downloads.mkdir()
+    library.mkdir()
+    (library / "shows").mkdir()
+    monkeypatch.setattr(web_app, "WATCH_DIR", library)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [downloads])
+    monkeypatch.setattr(web_app, "_completed_local_torrents", lambda: torrents)
+    monkeypatch.setattr(web_app, "_ORPHAN_SETTLE_SECONDS", 0)
+    return downloads, library
+
+
+def test_removed_movie_download_moves_into_the_library(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+    movie = downloads / "Django Unchained 2012 1080p BluRay.mkv"
+    movie.write_bytes(b"video" * 2000)
+    folder = downloads / "Kill Bill (2003)"
+    folder.mkdir()
+    (folder / "Kill.Bill.2003.mp4").write_bytes(b"video" * 2000)
+
+    first = web_app.auto_file_completed_downloads()
+    second = web_app.auto_file_completed_downloads()
+
+    assert first["moved"] == [movie.name, folder.name]
+    assert (library / movie.name).is_file() and not movie.exists()
+    assert (library / folder.name / "Kill.Bill.2003.mp4").is_file()
+    assert second["moved"] == [] and first["errors"] == []
+
+
+def test_orphan_mover_leaves_unsafe_downloads_alone(tmp_path, monkeypatch):
+    seeding = "Still.Seeding.2001.mkv"
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [{"name": seeding}])
+    (downloads / seeding).write_bytes(b"video" * 2000)
+    partial = downloads / "Partial.2002"
+    partial.mkdir()
+    (partial / "Partial.2002.mkv").write_bytes(b"video" * 2000)
+    (partial / "Extra.mkv.part").write_bytes(b"x")
+    sparse = downloads / "Sparse.2003.mkv"
+    with sparse.open("wb") as handle:
+        handle.truncate(8 * 1024 * 1024)
+    (downloads / "Taken.2004.mkv").write_bytes(b"video" * 2000)
+    (library / "Taken.2004.mkv").write_bytes(b"other")
+    linked = downloads / "Linked.Show.S01E01.mkv"
+    linked.write_bytes(b"video" * 2000)
+    (library / "shows" / "episode.mkv").symlink_to(linked)
+    (downloads / "notes.txt").write_text("not a video")
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["moved"] == []
+    assert sorted(result["skipped"])[:4] == [
+        "Linked.Show.S01E01.mkv: the library already links to it",
+        "Partial.2002: in progress",
+        "Sparse.2003.mkv: has unwritten gaps",
+        "Taken.2004.mkv: the library root already has this name",
+    ]
+    assert (downloads / seeding).exists() and (downloads / "notes.txt").exists()
+    assert (library / "Taken.2004.mkv").read_bytes() == b"other"
+
+
+def test_orphan_mover_waits_for_a_file_to_settle(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(web_app, "_ORPHAN_SETTLE_SECONDS", 600)
+    movie = downloads / "Fresh.2005.mkv"
+    movie.write_bytes(b"video" * 2000)
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["skipped"] == ["Fresh.2005.mkv: changed too recently"]
+    assert movie.exists() and not (library / movie.name).exists()
+
+
+def test_orphan_mover_does_nothing_without_torrent_status(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+
+    def boom():
+        raise RuntimeError("magneto down")
+
+    monkeypatch.setattr(web_app, "_completed_local_torrents", boom)
+    movie = downloads / "Unknown.2006.mkv"
+    movie.write_bytes(b"video" * 2000)
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["moved"] == [] and movie.exists()
+
+
+def test_orphan_mover_skips_bad_dirs_and_reports_a_failed_move(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [library, tmp_path / "missing", downloads])
+    (library / "Already.Here.2007.mkv").write_bytes(b"video" * 2000)
+    movie = downloads / "Stuck.2008.mkv"
+    movie.write_bytes(b"video" * 2000)
+
+    def refuse(source, destination):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(web_app.os, "rename", refuse)
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["moved"] == [] and movie.exists()
+    assert "Stuck.2008.mkv: Permission denied" in result["errors"]
+    assert any("missing" in error for error in result["errors"])
+    assert not any("Already.Here" in message for message in result["skipped"])
 
 
 def test_show_folder_title_splits_year():

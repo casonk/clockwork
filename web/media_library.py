@@ -1473,6 +1473,17 @@ def plan_library(
                 EntryPlan(entry, parsed.kind, parsed.title, parsed.year, skipped="still seeding")
             )
             continue
+        if tracked is None and tracked_error:
+            plans.append(
+                EntryPlan(
+                    entry,
+                    parsed.kind,
+                    parsed.title,
+                    parsed.year,
+                    skipped=f"torrent status unavailable ({tracked_error})",
+                )
+            )
+            continue
         if tracked is None and _owned_by_transmission(entry):
             plans.append(
                 EntryPlan(
@@ -1632,12 +1643,22 @@ def apply_plans(plans: Iterable[EntryPlan], journal: Path = RENAME_JOURNAL) -> t
             for move in plan.moves:
                 if move.src == move.dst or not os.path.lexists(move.src):
                     continue
-                if os.path.lexists(move.dst):
+                # A completed show may already be exposed through a
+                # seeding-safe symlink.  Once Transmission forgets the
+                # torrent, replace only that exact link with its source so the
+                # root pack can be consolidated without duplication.
+                replace_link = os.path.lexists(move.dst) and (
+                    move.dst.is_symlink() and move.dst.resolve() == move.src.resolve()
+                )
+                if os.path.lexists(move.dst) and not replace_link:
                     print(f"exists, not overwriting: {move.dst}", file=sys.stderr)
                     continue
                 try:
                     move.dst.parent.mkdir(parents=True, exist_ok=True)
-                    os.rename(move.src, move.dst)
+                    if replace_link:
+                        os.replace(move.src, move.dst)
+                    else:
+                        os.rename(move.src, move.dst)
                 except OSError as exc:
                     print(f"rename failed, left in place: {move.src}: {exc}", file=sys.stderr)
                     continue
@@ -1659,7 +1680,9 @@ def apply_plans(plans: Iterable[EntryPlan], journal: Path = RENAME_JOURNAL) -> t
 
 
 def _seeding_skip(reason: str | None) -> bool:
-    return reason == "still seeding" or (reason or "").startswith("may still be seeding")
+    return reason == "still seeding" or (reason or "").startswith(
+        ("may still be seeding", "torrent status unavailable")
+    )
 
 
 def _link_episode(video: Path, season_dir: Path, *, apply: bool) -> bool:
@@ -1745,6 +1768,80 @@ def link_seeding_shows(plans: Iterable[EntryPlan], root: Path, *, apply: bool = 
             if created:
                 linked += 1
     return linked
+
+
+def _target_vanished(link: Path, device: int) -> bool:
+    """Whether a symlink's target is gone from the filesystem on ``device``.
+
+    A target that cannot be read, or one on another (perhaps unmounted) filesystem, does not
+    count: its link may work again.
+    """
+    try:
+        link.stat()
+        return False
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError:
+        return False
+    target = Path(os.path.normpath(link.parent / os.readlink(link)))
+    for ancestor in target.parents:
+        try:
+            return ancestor.stat().st_dev == device
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return False
+    return False
+
+
+def _remove_emptied_dirs(link: Path, base: Path) -> None:
+    """Remove the folders a deleted link leaves empty, keeping ``base`` and genre folders."""
+    for directory in link.parents:
+        genre = directory.parent == base and base.name == MOVIES and directory.name in GENRE_FOLDERS
+        if directory == base or genre:
+            return
+        try:
+            directory.rmdir()  # only succeeds when empty
+        except OSError:
+            return
+
+
+def prune_dead_links(root: Path) -> list[tuple[Path, str]]:
+    """Delete library symlinks whose source was moved or removed.
+
+    An episode linked from a download dies when Magneto or the organizer later moves that
+    download. The dead link cannot play, yet its name still marks the episode as filed, so
+    the real file is never linked again. Returns ``(link, old target)`` pairs.
+    """
+    try:
+        device = root.stat().st_dev
+    except OSError:
+        return []
+    removed: list[tuple[Path, str]] = []
+    for base in (root / MOVIES, root / SHOWS):
+        found: list[Path] = []
+        for folder, dirs, files in os.walk(base):
+            dirs[:] = [name for name in dirs if not name.startswith(".")]
+            found.extend(
+                path for name in (*dirs, *files) if (path := Path(folder, name)).is_symlink()
+            )
+        for link in found:
+            try:
+                if not _target_vanished(link, device):
+                    continue
+                target = os.readlink(link)
+                link.unlink()
+            except OSError as exc:
+                print(f"dead link left in place: {link}: {exc}", file=sys.stderr)
+                continue
+            removed.append((link, target))
+            _remove_emptied_dirs(link, base)
+    return removed
+
+
+def _report_pruned_links(root: Path) -> None:
+    for link, target in prune_dead_links(root):
+        print(f"removed dead link {link} -> {target}")
 
 
 def _prune_empty_dirs(plan: EntryPlan) -> None:
@@ -2312,7 +2409,11 @@ def main(argv: list[str] | None = None) -> int:
         # is still in force for the scan that follows.
         offline = getattr(args, "offline", False)
         providers = [] if offline else default_providers()
+    applying = args.command == "sync" or (args.command == "organize" and args.apply)
     if args.command in ("organize", "sync"):
+        if applying:
+            # A dead link would make its episode look filed to the plan below.
+            _report_pruned_links(args.root)
         tracked, error = tracked_names(args.root)
         cache = connect(args.db)
         plans = plan_library(
@@ -2335,6 +2436,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         batch, done = apply_plans(plans, args.journal)
         print(f"organize batch {batch}: {done} rename(s)")
+        _report_pruned_links(args.root)  # the renames may have moved a linked source
         linked = link_seeding_shows(plans, args.root)
         if linked:
             print(f"linked {linked} seeding episode(s)")

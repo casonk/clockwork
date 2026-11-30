@@ -26,8 +26,10 @@ import time
 import urllib.parse
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import tomlkit
@@ -60,6 +62,7 @@ try:
         grandmaster,
         home_cards,
         integrations,
+        list_lookup,
         media_library,
         placeholders,
         providers,
@@ -93,6 +96,7 @@ except ModuleNotFoundError:
     import grandmaster
     import home_cards
     import integrations
+    import list_lookup
     import media_library
     import personal_library as personal_media
     import placeholders
@@ -179,6 +183,10 @@ TRADILITY_WEB_URL = os.environ.get("CLOCKWORK_TRADILITY_WEB_URL", "").strip()
 _OLLAMA_BASE = os.environ.get("CREW_CHIEF_URL", "http://localhost:11434")
 _OLLAMA_MODEL = os.environ.get("CLOCKWORK_GROCERY_MODEL", "qwen2.5-coder:7b")
 _SUGGEST_MODEL = os.environ.get("CLOCKWORK_SUGGEST_MODEL", _OLLAMA_MODEL)
+_LIST_LOOKUPS = list_lookup.AutomaticListLookup(
+    network_enabled=os.environ.get("CLOCKWORK_LIST_LOOKUP_NETWORK", "1") != "0",
+    cache_seconds=max(60, int(os.environ.get("CLOCKWORK_LIST_LOOKUP_CACHE_SECONDS", "21600"))),
+)
 WATCH_DIR = Path(os.environ.get("CLOCKWORK_WATCH_DIR", "/mnt/16tb-sata/watch"))
 # Additional dirs to scan for library check (e.g. Magneto/Transmission download dir).
 # Colon-separated. Defaults to the Magneto default download location.
@@ -1128,7 +1136,21 @@ _STATUS_WORKERS = 8
 _STATUS_PROPERTIES = "--property=Id,ActiveState,UnitFileState,NextElapseUSecRealtime"
 
 
-_STATUS_TTL_S = 5.0
+def _seconds_env(name: str, default: float) -> float:
+    """A non-negative number of seconds from the environment; anything unusable falls back."""
+    try:
+        value = float(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+# How fresh the index page's unit statuses are.  Each is seconds, set in the service's unit file:
+#   CLOCKWORK_STATUS_TTL        reuse an answer this long without refreshing it
+#   CLOCKWORK_STATUS_MAX_STALE  serve an older answer up to this long while a refresh runs
+#                               (0: never serve a cached answer; every load reads systemctl)
+#   CLOCKWORK_STATUS_KEEPWARM   background refresh interval (0: off)
+_STATUS_TTL_S = _seconds_env("CLOCKWORK_STATUS_TTL", 5.0)
 _status_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
 
@@ -1144,7 +1166,7 @@ def _drop_cached_statuses_after_writes(response):
     return response
 
 
-_STATUS_MAX_STALE_S = 60.0
+_STATUS_MAX_STALE_S = _seconds_env("CLOCKWORK_STATUS_MAX_STALE", 60.0)
 _status_refreshing: set[tuple] = set()
 
 
@@ -1157,7 +1179,7 @@ def _refresh_statuses(key: tuple) -> None:
         _status_refreshing.discard(key)
 
 
-_STATUS_KEEPWARM_S = 30.0
+_STATUS_KEEPWARM_S = _seconds_env("CLOCKWORK_STATUS_KEEPWARM", 30.0)
 _keepwarm_started = False
 
 
@@ -1183,17 +1205,41 @@ def _keep_statuses_warm() -> None:
 
 def _start_keepwarm() -> None:
     global _keepwarm_started
-    if not _keepwarm_started:
+    # With a max stale of 0 no cached answer is ever served, so there is nothing to keep warm.
+    if _STATUS_KEEPWARM_S > 0 and _STATUS_MAX_STALE_S > 0 and not _keepwarm_started:
         _keepwarm_started = True
         threading.Thread(target=_keep_statuses_warm, name="status-keepwarm", daemon=True).start()
+
+
+@app.get("/api/update-rate")
+def api_update_rate():
+    """The index page's effective update rate, for tachometer's latency page."""
+    if _STATUS_MAX_STALE_S <= 0:
+        summary = "statuses read on every load"
+    else:
+        summary = f"statuses ≤ {_STATUS_MAX_STALE_S:g} s old"
+        if _STATUS_KEEPWARM_S > 0:
+            summary += f" · refreshed every {_STATUS_KEEPWARM_S:g} s"
+    response = jsonify(
+        {
+            "summary": summary,
+            "settings": {
+                "CLOCKWORK_STATUS_TTL": _STATUS_TTL_S,
+                "CLOCKWORK_STATUS_MAX_STALE": _STATUS_MAX_STALE_S,
+                "CLOCKWORK_STATUS_KEEPWARM": _STATUS_KEEPWARM_S,
+            },
+        }
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _batch_unit_statuses(units: list[tuple[str, str]]) -> list[dict]:
     """Like :func:`_batch_unit_statuses_uncached`, but a page load rarely waits for systemctl.
 
-    Fresh (under 5 s) answers are reused as they are.  Older ones, up to a minute, are served
-    while a background thread refreshes them, so the next load is current; anything older, or
-    anything after a write, is read inline.
+    Fresh answers (under ``CLOCKWORK_STATUS_TTL``, 5 s) are reused as they are.  Older ones, up to
+    ``CLOCKWORK_STATUS_MAX_STALE`` (60 s), are served while a background thread refreshes them, so
+    the next load is current; anything older, or anything after a write, is read inline.
     """
     key = tuple(units)
     cached = _status_cache.get(key)
@@ -3448,11 +3494,18 @@ def _ollama_available() -> bool:
         return False
 
 
-def _ollama_generate(prompt: str, *, timeout: int = 180) -> str:
-    """POST to Ollama /api/generate and return the response text."""
+def _ollama_generate(prompt: str, *, timeout: int = 180, schema: dict | None = None) -> str:
+    """POST to Ollama /api/generate and return the response text.
+
+    With *schema*, the reply is constrained to that JSON schema and sampled at temperature 0.
+    """
     import urllib.request
 
-    payload = json.dumps({"model": _OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode()
+    body: dict = {"model": _OLLAMA_MODEL, "prompt": prompt, "stream": False}
+    if schema is not None:
+        body["format"] = schema
+        body["options"] = {"temperature": 0}
+    payload = json.dumps(body).encode()
     req = urllib.request.Request(
         f"{_OLLAMA_BASE}/api/generate",
         data=payload,
@@ -3501,48 +3554,194 @@ def save_shopping_rules(rules: dict) -> None:
     SHOPPING_RULES_FILE.write_text(json.dumps(rules, indent=2))
 
 
-def _ai_categorize(data: dict) -> tuple[int, str]:
-    """Ask the LLM to assign a grocery type to every uncategorized item.
+def _needs_type(item: dict, category_name: str, type_options: tuple[str, ...]) -> bool:
+    """Return True when an item has no real subcategory.
 
-    Updates *data* in-place, adding/updating a ``type`` field on each item.
-    Returns (items_updated, model_used).
+    A subcategory that only repeats the category name ("General" in General) counts as
+    missing, unless that name is a standard subcategory ("Produce" in Produce).
     """
-    all_items: list[dict] = [
-        {"name": item["name"], "category": cat["name"]}
-        for cat in data["categories"]
-        for item in cat["items"]
-        if not item.get("type")
+    label = str(item.get("type") or "").strip().casefold()
+    standard = {name.casefold() for name in type_options}
+    return not label or (label == category_name.casefold() and label not in standard)
+
+
+def _categorize_request(
+    data: dict,
+    batch: list[tuple[dict, dict]],
+    unsorted_ids: set[int],
+    type_names: list[str],
+    own_types: set[str],
+    guidance: tuple[str, ...],
+) -> tuple[str, dict]:
+    """Return the (prompt, reply schema) asking for each item's category and subcategory."""
+    category_names = [category["name"] for category in data["categories"]]
+    category_lines = []
+    type_examples: dict[str, list[str]] = {}
+    for category in data["categories"]:
+        examples = []
+        for item in category["items"]:
+            if id(item) in unsorted_ids:
+                continue
+            examples.append(item["name"])
+            label = str(item.get("type") or "").strip().casefold()
+            type_examples.setdefault(label, []).append(item["name"])
+        listed = ", ".join(examples[:8]) or "(nothing sorted yet)"
+        category_lines.append(f"- {category['name']}: {listed}")
+    # Standard names explain themselves; the owner's own ones are explained by their items.
+    own_lines = [
+        f"- {name}: {', '.join(type_examples[name.casefold()][:6])}"
+        for name in type_names
+        if name.casefold() in own_types and name.casefold() in type_examples
     ]
-    if not all_items:
-        return 0, _OLLAMA_MODEL
+    if own_lines:
+        own_lines = ["The owner's own subcategories, with items already in them:", *own_lines]
+    item_lines = []
+    for category, item in batch:
+        current = f"currently in {category['name']}"
+        if id(item) not in unsorted_ids:
+            current += f", subcategory {item['type']}"
+        item_lines.append(f"- {item['name']} ({current})")
+    prompt = "\n".join(
+        [
+            guidance[0],
+            "",
+            "List categories, with items already in each:",
+            *category_lines,
+            "",
+            f"Subcategories: {', '.join(type_names)}",
+            *own_lines,
+            *guidance[1:],
+            "",
+            "Items:",
+            *item_lines,
+        ]
+    )
+    entry = {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "enum": list(dict.fromkeys(item["name"] for _, item in batch)),
+            },
+            "category": {"type": "string", "enum": category_names},
+            "type": {"type": "string", "enum": type_names},
+        },
+        "required": ["name", "category", "type"],
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "minItems": len(batch),
+                "maxItems": len(batch),
+                "items": entry,
+            }
+        },
+        "required": ["items"],
+    }
+    return prompt, schema
 
-    names_csv = "\n".join(f"- {it['name']} (in {it['category']})" for it in all_items)
-    prompt = f"""\
-You are a grocery classification assistant.
 
-Classify each item below into exactly one type from this list:
-Meat, Seafood, Produce, Dairy, Bakery, Beverages, Spirits, Spices, Condiments, Pantry, Snacks, Frozen
+def _ai_categorize_list(
+    data: dict,
+    *,
+    type_options: tuple[str, ...],
+    guidance: tuple[str, ...],
+    replace_existing: bool = False,
+) -> tuple[list[dict], list[str], str]:
+    """Ask the LLM to give items a category and a subcategory.
 
-Items:
-{names_csv}
+    By default only items without a real subcategory are asked about, and they may move to
+    another existing category. With ``replace_existing`` every item is asked about, but an
+    item that was already sorted only changes subcategory: its category was chosen before.
+    Updates *data* in-place.
+    Returns (changes, unresolved_item_names, model_used), where each change has
+    ``item``, ``source``, ``previous_type``, ``category`` and ``type``.
+    """
+    entries = [(category, item) for category in data["categories"] for item in category["items"]]
+    unsorted_ids = {
+        id(item) for category, item in entries if _needs_type(item, category["name"], type_options)
+    }
+    pending = [entry for entry in entries if replace_existing or id(entry[1]) in unsorted_ids]
+    if not pending:
+        return [], [], _OLLAMA_MODEL
 
-Return ONLY a JSON object — no markdown, no explanation:
-{{"types": {{"Bread": "Bakery", "Chicken": "Meat", "Beer": "Spirits", ...}}}}
-"""
-    raw = _ollama_generate(prompt)
-    parsed = _extract_json(raw)
-    if not isinstance(parsed, dict) or "types" not in parsed:
-        raise ValueError(f"Unexpected model output: {raw[:200]}")
+    category_names = {category["name"].casefold() for category in data["categories"]}
+    types = {name.casefold(): name for name in type_options}
+    for _, item in entries:
+        label = str(item.get("type") or "").strip()
+        if label and label.casefold() not in category_names:
+            types.setdefault(label.casefold(), label)
+    type_names = list(types.values())
+    own_types = set(types) - {name.casefold() for name in type_options}
 
-    type_map: dict[str, str] = {str(k).lower(): str(v) for k, v in parsed["types"].items()}
-    updated = 0
-    for cat in data["categories"]:
-        for item in cat["items"]:
-            t = type_map.get(item["name"].lower())
-            if t:
-                item["type"] = t
-                updated += 1
-    return updated, _OLLAMA_MODEL
+    changes: list[dict] = []
+    unresolved: list[str] = []
+    for offset in range(0, len(pending), _CATEGORIZE_BATCH):
+        batch = pending[offset : offset + _CATEGORIZE_BATCH]
+        prompt, schema = _categorize_request(
+            data, batch, unsorted_ids, type_names, own_types, guidance
+        )
+        raw = _ollama_generate(prompt, schema=schema)
+        parsed = _extract_json(raw)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+            raise ValueError(f"Unexpected model output: {raw[:200]}")
+        # Two lists can hold the same name, so prefer the answer naming the item's category.
+        answers: dict[tuple[str, ...], dict] = {}
+        for entry in parsed["items"]:
+            if isinstance(entry, dict):
+                name = str(entry.get("name", "")).casefold()
+                answers.setdefault((name,), entry)
+                answers.setdefault((name, str(entry.get("category", "")).casefold()), entry)
+        for source, item in batch:
+            name = item["name"].casefold()
+            answer = answers.get((name, source["name"].casefold())) or answers.get((name,), {})
+            type_name = types.get(str(answer.get("type", "")).casefold())
+            if type_name is None:
+                unresolved.append(item["name"])
+                continue
+            target = source
+            if id(item) in unsorted_ids:
+                wanted = str(answer.get("category", "")).casefold()
+                target = next(
+                    (c for c in data["categories"] if c["name"].casefold() == wanted), source
+                )
+            # Never create a duplicate name in the target; sort it where it is instead.
+            if target is not source and any(
+                entry["name"].casefold() == item["name"].casefold() for entry in target["items"]
+            ):
+                target = source
+            previous_type = str(item.get("type") or "")
+            changed, _ = _organize_list_item(
+                data, source["name"], item["name"], target["name"], type_name
+            )
+            if changed:
+                changes.append(
+                    {
+                        "item": item["name"],
+                        "source": source["name"],
+                        "previous_type": previous_type,
+                        "category": target["name"],
+                        "type": type_name,
+                    }
+                )
+    return changes, unresolved, _OLLAMA_MODEL
+
+
+def _ai_categorize(data: dict) -> tuple[list[dict], list[str], str]:
+    """Categorize the unsorted grocery items; see ``_ai_categorize_list``."""
+    return _ai_categorize_list(
+        data,
+        type_options=_GROCERY_TYPE_OPTIONS,
+        guidance=(
+            "You sort a household shopping list. For every item choose its list category "
+            "and its subcategory.",
+            "Household means cleaning, paper goods, batteries and other home supplies. "
+            "Personal Care means toiletries and hygiene.",
+            "Keep an item in its current category unless another category clearly fits it better.",
+        ),
+    )
 
 
 def _ai_generate_rules(
@@ -3656,52 +3855,24 @@ Return ONLY a JSON object — no markdown, no explanation:
     return added, _OLLAMA_MODEL, rejected_proposals
 
 
-def _ai_categorize_shopping(data: dict, *, replace_existing: bool = False) -> tuple[int, str]:
-    """Ask the LLM to assign consumer types to selected shopping items.
-
-    By default, existing type labels are preserved.  With ``replace_existing``,
-    every item is sent to the model and an existing label may be replaced.
-    Updates *data* in-place, adding/updating a ``type`` field on selected items.
-    Returns (items_updated, model_used).
-    """
-    all_items: list[dict] = [
-        {"name": item["name"], "category": cat["name"]}
-        for cat in data["categories"]
-        for item in cat["items"]
-        if replace_existing or not item.get("type")
-    ]
-    if not all_items:
-        return 0, _OLLAMA_MODEL
-
-    names_csv = "\n".join(f"- {it['name']} (in {it['category']})" for it in all_items)
-    prompt = f"""\
-You are a consumer shopping classification assistant.
-
-Classify each item below into exactly one type from this list:
-Tops, Bottoms, Outerwear, Footwear, Accessories, Underwear, Bedding, Bath, Cleaning, Lighting, Storage, Furniture, Fitness, Camping, Sports, Electronics
-
-Items:
-{names_csv}
-
-Return ONLY a JSON object — no markdown, no explanation:
-{{"types": {{"T-Shirt": "Tops", "Jeans": "Bottoms", "Tent": "Camping", ...}}}}
-"""
-    raw = _ollama_generate(prompt)
-    parsed = _extract_json(raw)
-    if not isinstance(parsed, dict) or "types" not in parsed:
-        raise ValueError(f"Unexpected model output: {raw[:200]}")
-
-    type_map: dict[str, str] = {str(k).lower(): str(v) for k, v in parsed["types"].items()}
-    updated = 0
-    for cat in data["categories"]:
-        for item in cat["items"]:
-            if item.get("type") and not replace_existing:
-                continue
-            t = type_map.get(item["name"].lower())
-            if t:
-                item["type"] = t
-                updated += 1
-    return updated, _OLLAMA_MODEL
+def _ai_categorize_shopping(
+    data: dict, *, replace_existing: bool = False
+) -> tuple[list[dict], list[str], str]:
+    """Categorize shopping items; see ``_ai_categorize_list``."""
+    return _ai_categorize_list(
+        data,
+        type_options=_SHOPPING_TYPE_OPTIONS,
+        replace_existing=replace_existing,
+        guidance=(
+            "You sort a list of things to buy. For every item choose its list category "
+            "and its subcategory.",
+            "Personal Care means toiletries, health and hygiene products. "
+            "Sports covers sports equipment, including skiing.",
+            "Categories are the owner's own lists, such as a place, an activity or a "
+            "priority. Keep an item in its current category unless it plainly belongs to "
+            "another one.",
+        ),
+    )
 
 
 def _ai_generate_shopping_rules(
@@ -3912,7 +4083,11 @@ _GROCERY_TYPE_OPTIONS = (
     "Pantry",
     "Snacks",
     "Frozen",
+    "Household",
+    "Personal Care",
 )
+# Items per categorize request, so a long list stays within one reply.
+_CATEGORIZE_BATCH = 30
 _SHOPPING_TYPE_OPTIONS = (
     "Tops",
     "Bottoms",
@@ -3930,6 +4105,7 @@ _SHOPPING_TYPE_OPTIONS = (
     "Camping",
     "Sports",
     "Electronics",
+    "Personal Care",
 )
 
 
@@ -4238,6 +4414,41 @@ def groceries_sync_intake():
     return redirect(url_for("groceries"))
 
 
+def _finish_ai_categorize(
+    data: dict,
+    result: tuple[list[dict], list[str], str],
+    *,
+    save: Callable[[dict], None],
+    history_file: Path,
+    nothing_message: str,
+) -> None:
+    """Save, log and report the outcome of an AI categorize run."""
+    changes, unresolved, model = result
+    if changes:
+        save(data)
+        for change in changes:
+            _log_event(
+                history_file,
+                "organize",
+                item=change["item"],
+                category=change["category"],
+                detail=(
+                    f"{change['source']} / {change['previous_type'] or 'Uncategorized'}"
+                    f" → {change['category']} / {change['type']}"
+                ),
+            )
+        summary = ", ".join(f"{c['item']} → {c['category']} / {c['type']}" for c in changes)
+        flash(
+            f"Categorized {len(changes)} item{'s' if len(changes) != 1 else ''} "
+            f"via {model}: {summary}.",
+            "success",
+        )
+    if unresolved:
+        flash(f"{model} could not categorize: {', '.join(unresolved)}.", "error")
+    if not changes and not unresolved:
+        flash(nothing_message, "success")
+
+
 @app.post("/groceries/ai-categorize")
 def groceries_ai_categorize():
     if not _ollama_available():
@@ -4248,18 +4459,17 @@ def groceries_ai_categorize():
         return redirect(url_for("groceries"))
     data = load_groceries()
     try:
-        count, model = _ai_categorize(data)
+        result = _ai_categorize(data)
     except Exception as exc:
         flash(f"AI categorize failed: {exc}", "error")
         return redirect(url_for("groceries"))
-    if count == 0:
-        flash("All items already have types — nothing to categorize.", "success")
-    else:
-        save_groceries(data)
-        flash(
-            f"Assigned types to {count} item{'s' if count != 1 else ''} via {model}.",
-            "success",
-        )
+    _finish_ai_categorize(
+        data,
+        result,
+        save=save_groceries,
+        history_file=GROCERIES_HISTORY_FILE,
+        nothing_message="Every item already has a subcategory — nothing to categorize.",
+    )
     return redirect(url_for("groceries"))
 
 
@@ -4405,6 +4615,28 @@ def save_shopping(data: dict) -> None:
 
 def _find_shopping_category(data: dict, name: str) -> dict | None:
     return next((c for c in data["categories"] if c["name"] == name), None)
+
+
+@app.get("/api/list-lookup/<kind>")
+def api_list_lookup(kind: str):
+    """Return cached online candidates without changing a personal list."""
+    query = request.args.get("q", "").strip()
+    if len(query) > 200:
+        return jsonify({"ok": False, "error": "Lookup query is too long."}), 400
+    try:
+        candidates, error, cached = _LIST_LOOKUPS.lookup(kind, query)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(
+        {
+            "ok": True,
+            "kind": kind,
+            "query": query,
+            "candidates": candidates,
+            "cached": cached,
+            "error": error,
+        }
+    )
 
 
 @app.get("/shopping")
@@ -4587,21 +4819,21 @@ def shopping_ai_categorize():
     replace_existing = request.form.get("scope", "missing") == "all"
     data = load_shopping()
     try:
-        count, model = _ai_categorize_shopping(data, replace_existing=replace_existing)
+        result = _ai_categorize_shopping(data, replace_existing=replace_existing)
     except Exception as exc:
         flash(f"AI categorize failed: {exc}", "error")
         return redirect(url_for("shopping"))
-    if count == 0:
-        message = (
-            "No shopping items were returned for recategorization."
+    _finish_ai_categorize(
+        data,
+        result,
+        save=save_shopping,
+        history_file=SHOPPING_HISTORY_FILE,
+        nothing_message=(
+            "Every item already has the suggested subcategory — nothing to change."
             if replace_existing
-            else "All items already have types — nothing to categorize."
-        )
-        flash(message, "success")
-    else:
-        save_shopping(data)
-        action = "Reassigned types for" if replace_existing else "Assigned types to"
-        flash(f"{action} {count} item{'s' if count != 1 else ''} via {model}.", "success")
+            else "Every item already has a subcategory — nothing to categorize."
+        ),
+    )
     return redirect(url_for("shopping"))
 
 
@@ -4819,6 +5051,83 @@ def _with_disk_downloads(torrents: list[dict]) -> tuple[list[dict], list[str]]:
     return list(torrents) + extra, errors
 
 
+# An untouched-for-this-long rule keeps the mover away from a file still being written or one
+# Magneto is about to move itself.
+_ORPHAN_SETTLE_SECONDS = 600
+
+
+def _library_link_targets() -> list[Path]:
+    """Where the library's symlinks point; moving one of those sources would break the link."""
+    targets: list[Path] = []
+    for folder, dirs, files in os.walk(WATCH_DIR):
+        for name in (*dirs, *files):
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                targets.append(Path(os.path.realpath(path)))
+    return targets
+
+
+def _orphan_blocker(entry: Path, videos: list[Path], now: float) -> str | None:
+    """Why an untracked download must stay where it is, or ``None`` if it can move."""
+    if _has_incomplete_files(entry):
+        return "in progress"
+    files = [entry] if entry.is_file() else [path for path in entry.rglob("*") if not path.is_dir()]
+    for path in files:
+        info = path.lstat()
+        if now - max(info.st_mtime, info.st_ctime) < _ORPHAN_SETTLE_SECONDS:
+            return "changed too recently"
+    # A torrent removed part way can leave full-length files with unwritten holes.
+    if any(video.stat().st_blocks * 512 < video.stat().st_size for video in videos):
+        return "has unwritten gaps"
+    return None
+
+
+def _move_orphaned_downloads(torrents: list[dict]) -> dict:
+    """Move finished videos that Transmission no longer lists into the library root.
+
+    Magneto moves a download into the library only while Transmission still lists it. One removed
+    first (files kept) would otherwise sit in the torrent dir, invisible to the library, for good.
+    The library organizer sorts whatever lands in the root. Call this only with a torrent list
+    that was really read: an unknown torrent may still be downloading or seeding.
+    """
+    tracked = {str(t.get("name") or "") for t in torrents}
+    result: dict = {"moved": [], "skipped": [], "errors": []}
+    links: list[Path] | None = None
+    now = time.time()
+    for src_dir in _EXTRA_WATCH_DIRS:
+        if src_dir.resolve().is_relative_to(WATCH_DIR.resolve()):
+            continue
+        try:
+            entries = sorted(src_dir.iterdir())
+        except OSError:
+            continue  # _disk_downloads reports the unreadable directory
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name in tracked or entry.is_symlink():
+                continue
+            try:
+                videos = media_library._video_files(entry, include_extras=True)
+                if not videos:
+                    continue
+                reason = _orphan_blocker(entry, videos, now)
+                if reason is None:
+                    if links is None:
+                        links = _library_link_targets()
+                    source = entry.resolve()
+                    if any(target.is_relative_to(source) for target in links):
+                        reason = "the library already links to it"
+                destination = WATCH_DIR / entry.name
+                if reason is None and os.path.lexists(destination):
+                    reason = "the library root already has this name"
+                if reason is not None:
+                    result["skipped"].append(f"{entry.name}: {reason}")
+                    continue
+                os.rename(entry, destination)
+                result["moved"].append(entry.name)
+            except OSError as exc:
+                result["errors"].append(f"{entry.name}: {exc.strerror or exc}")
+    return result
+
+
 def _show_folder_title(folder: str) -> tuple[str, int | None]:
     """Split a library folder like ``Joe Pickett (2021)`` into title and year."""
     match = re.match(r"^(.*?)\s*\((\d{4})\)$", folder)
@@ -4827,21 +5136,30 @@ def _show_folder_title(folder: str) -> tuple[str, int | None]:
     return folder, None
 
 
-def auto_file_completed_series() -> dict:
-    """File completed episodes into the show folders that already exist in the library.
+def auto_file_completed_downloads() -> dict:
+    """File finished downloads that nothing else will pick up.
 
     Runs without a live torrent and without a button press, so a finished download is
-    never stranded by removing it from Transmission. It only fills existing show folders;
-    new shows are still started from To Watch.
+    never stranded by removing it from Transmission. Videos Transmission no longer lists move
+    into the library root. Episodes it still lists (or any, while Magneto is down) are linked
+    into show folders that already exist.
     """
     try:
         torrents = _completed_local_torrents()
         status_error = ""
-    except Exception as exc:  # Magneto down: disk-only filing is still valid
+    except Exception as exc:  # Magneto down: linking is still valid, moving is not
         torrents = []
         status_error = str(exc)
+    orphans: dict = {"moved": [], "skipped": [], "errors": []}
+    if not status_error:
+        orphans = _move_orphaned_downloads(torrents)
     torrents, disk_errors = _with_disk_downloads(torrents)
-    result: dict = {"linked": [], "skipped": [], "errors": list(disk_errors)}
+    result: dict = {
+        "moved": orphans["moved"],
+        "linked": [],
+        "skipped": orphans["skipped"],
+        "errors": [*disk_errors, *orphans["errors"]],
+    }
     if status_error:
         result["errors"].append(f"magneto status unavailable: {status_error}")
     shows = WATCH_DIR / media_library.SHOWS
@@ -4957,6 +5275,10 @@ def _build_series_library(title: str, year: int | None, torrents: list[dict]) ->
 
 def _normalize_media_title(s: str) -> str:
     s = s.lower()
+    # Release names commonly spell ``and`` as either ``&`` or a standalone
+    # ``n`` (for example, "Ed, Edd n Eddy").  Canonicalize the conjunction
+    # before punctuation is discarded so list titles compare consistently.
+    s = s.replace("&", " and ")
     s = re.sub(r"[\._]", " ", s)  # dots/underscores → space
     s = re.sub(r"\[.*?\]", " ", s)  # [1080p], [YTS.MX], ...
     s = re.sub(r"\([^)]*\)", " ", s)  # (1999), (2008), (2007-2009)
@@ -4964,6 +5286,7 @@ def _normalize_media_title(s: str) -> str:
     s = re.sub(r"\b\d{4}\b", " ", s)  # bare year tokens
     s = re.sub(r"\bwww\.\S+", " ", s)  # www.UIndex.org prefixes
     s = re.sub(r"[^a-z0-9 ]", " ", s)  # strip remaining punctuation
+    s = re.sub(r"\bn\b", "and", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -5005,7 +5328,15 @@ def _titles_match(norm_title: str, norm_entry: str) -> bool:
     if not sig:
         sig = set(title_words)
     entry_words = set(norm_entry.split())
-    return bool(sig) and sig <= entry_words
+    # A list title may have been entered with a harmless word boundary that a
+    # release title does not use ("anchor man" / "Anchorman").  Permit one or
+    # more adjacent pairs to be covered by their joined release token while
+    # still requiring every other significant title word.
+    covered = sig & entry_words
+    for left, right in zip(title_words, title_words[1:], strict=False):
+        if left + right in entry_words:
+            covered.update({left, right} & sig)
+    return bool(sig) and sig <= covered
 
 
 # Common public announce trackers appended to every constructed magnet link.
@@ -5095,6 +5426,39 @@ def _search_torrents_csv(query: str, limit: int = 20) -> list[dict]:
             }
         )
     return sorted(results, key=lambda r: r["seeders"], reverse=True)[:limit]
+
+
+def _joined_title_query_variants(query: str, title: str) -> tuple[str, ...]:
+    """Retry variants for a title accidentally split across a word boundary.
+
+    Torrent search is deliberately exact and ``anchor man`` therefore misses
+    releases filed as ``Anchorman``.  Keep the original query first, then join
+    one title boundary at a time while preserving a year or episode suffix.
+    This stays deterministic and much narrower than a fuzzy search.
+    """
+    if not title or query[: len(title)].casefold() != title.casefold():
+        return ()
+    suffix = query[len(title) :]
+    if suffix and not suffix[0].isspace():
+        return ()
+    variants = []
+    for boundary in re.finditer(r"\s+", title):
+        variant = title[: boundary.start()] + title[boundary.end() :] + suffix
+        if variant != query and variant not in variants:
+            variants.append(variant)
+    return tuple(variants)
+
+
+def _search_torrents_csv_with_title_retry(query: str, title: str) -> list[dict]:
+    """Search once as entered, then retry harmless word-boundary variants."""
+    results = _search_torrents_csv(query)
+    if results:
+        return results
+    for variant in _joined_title_query_variants(query, title):
+        results = _search_torrents_csv(variant)
+        if results:
+            return results
+    return []
 
 
 def _merge_torrent_results(*groups: list[dict], limit: int = 40) -> list[dict]:
@@ -5296,6 +5660,7 @@ SIMPLE_LIST_CONFIGS = {
             "apple_tv_kind",
             "apple_tv_id",
             "apple_tv_url",
+            "release_title",
         ],
     },
     "read": {
@@ -8755,6 +9120,26 @@ def _watch_release_conflict(inventory: dict, category: str, release_name: str) -
     return None
 
 
+def _remember_watch_release(title: str, year: str, category: str, release_name: str) -> None:
+    """Keep the selected release's parsed title as a deterministic library alias."""
+    alias = media_library.parse_release_name(release_name).title.strip()
+    if not alias or _same_media_title(_normalize_media_title(title), _normalize_media_title(alias)):
+        return
+    data = load_simple_list("watch")
+    for cat in data["categories"]:
+        if str(cat.get("name") or "").casefold() != category.casefold():
+            continue
+        for item in cat["items"]:
+            if str(item.get("title") or "").casefold() != title.casefold():
+                continue
+            item_year = str(item.get("year") or "").strip()
+            if year and item_year and item_year != year:
+                continue
+            item["release_title"] = alias
+            save_simple_list("watch", data)
+            return
+
+
 @app.get("/api/watch-check")
 def watch_check_status():
     """Describe the library check endpoint for tooling (the to-watch "Library API" link).
@@ -8843,7 +9228,10 @@ def watch_check():
         if not title:
             results.append({"found": False, "match": None, "url": None})
             continue
-        norm = _normalize_media_title(title)
+        norms = [_normalize_media_title(title)]
+        release_title = str(item.get("release_title") or "").strip()
+        if release_title:
+            norms.append(_normalize_media_title(release_title))
         year = str(item.get("year") or "").strip()
         category = str(item.get("category") or "").lower()
         wanted_kind = (
@@ -8852,13 +9240,13 @@ def watch_check():
         candidates = [
             entry
             for entry in entries
-            if _titles_match(norm, entry["norm"])
+            if any(_titles_match(norm, entry["norm"]) for norm in norms)
             and (not year or entry["year"] is None or str(entry["year"]) == year)
         ]
         best = max(
             candidates,
             key=lambda entry: (
-                entry["norm"] == norm,
+                entry["norm"] in norms,
                 entry["kind"] == wanted_kind,
                 entry["year"] is not None and str(entry["year"]) == year,
                 bool(entry["url"]),
@@ -9625,7 +10013,7 @@ def torrent_search():
     if cat == "anime":
         results = _search_nyaa(q)
     else:
-        results = _search_torrents_csv(q)
+        results = _search_torrents_csv_with_title_retry(q, title)
         if cat == "tv shows":
             pirate_query = title if season is not None else q
             results = _merge_torrent_results(
@@ -9728,6 +10116,8 @@ def torrent_add():
             )
     ok, err = _proxy_to_magneto(magnet, host)
     if ok:
+        if not media_kind and title and release_name and category:
+            _remember_watch_release(title, year, category, release_name)
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": err}), 502
 
@@ -9814,12 +10204,34 @@ def _group_anchor(name: str) -> str:
     return name.lower().replace(" ", "-")
 
 
+_registry_cache: dict[str, tuple[tuple[int, int], Any]] = {}
+
+
+def _registry_doc(path: Path) -> Any:
+    """The parsed wiring-harness registry, re-read only when the file's mtime or size changes.
+
+    Every page render needs it (nav menus, portal cards) and tomlkit takes ~60 ms for it, which
+    was most of the index page's render time.  Callers only read it.
+    """
+    try:
+        info = path.stat()
+    except OSError:
+        return {}
+    signature = (info.st_mtime_ns, info.st_size)
+    cached = _registry_cache.get(str(path))
+    if cached and cached[0] == signature:
+        return cached[1]
+    doc = tomlkit.loads(path.read_text())
+    _registry_cache[str(path)] = (signature, doc)
+    return doc
+
+
 def _load_nav_categories() -> list[dict]:
     """Return {label, href} for non-empty portal groups shown in the global nav."""
     local = WIRING_HARNESS_DIR / "services.local.toml"
     base = WIRING_HARNESS_DIR / "services.toml"
     path = local if local.exists() else base
-    raw: list = list(tomlkit.loads(path.read_text()).get("services", [])) if path.exists() else []
+    raw: list = list(_registry_doc(path).get("services", [])) if path.exists() else []
     populated = {_REPO_GROUP.get(str(s.get("owner_repo", ""))) for s in raw}
     return [
         {"label": g, "href": f"/home#{_group_anchor(g)}"}
@@ -9898,7 +10310,7 @@ def _load_portal_groups(apply_labels: bool = True) -> list[tuple[str, list[dict]
     local = WIRING_HARNESS_DIR / "services.local.toml"
     base = WIRING_HARNESS_DIR / "services.toml"
     path = local if local.exists() else base
-    registry = tomlkit.loads(path.read_text()) if path.exists() else {}
+    registry = _registry_doc(path) if path.exists() else {}
     raw: list = list(registry.get("services", []))
     air_wireguard_ip = str(registry.get("wg_ip", ""))
     local_air = _request_uses_loopback()

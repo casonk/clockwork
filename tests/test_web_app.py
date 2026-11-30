@@ -1832,3 +1832,77 @@ def test_keepwarm_refreshes_the_last_requested_units(monkeypatch):
     with pytest.raises(Stop):
         web_app._keep_statuses_warm()
     assert seen == [[("a.timer", "user")]]
+
+
+def test_registry_doc_reparses_only_when_the_file_changes(tmp_path, monkeypatch):
+    path = tmp_path / "services.toml"
+    path.write_text('[[services]]\nname = "a"\n', encoding="utf-8")
+    web_app._registry_cache.clear()
+    parses = []
+    real_loads = web_app.tomlkit.loads
+    monkeypatch.setattr(web_app.tomlkit, "loads", lambda text: parses.append(1) or real_loads(text))
+
+    first = web_app._registry_doc(path)
+    assert web_app._registry_doc(path) is first and len(parses) == 1
+    path.write_text('[[services]]\nname = "a"\n[[services]]\nname = "b"\n', encoding="utf-8")
+    assert len(web_app._registry_doc(path)["services"]) == 2 and len(parses) == 2
+    assert web_app._registry_doc(tmp_path / "missing.toml") == {}
+
+
+def test_seconds_env_accepts_non_negative_numbers_and_ignores_the_rest(monkeypatch):
+    monkeypatch.setenv("CLOCKWORK_X", "12.5")
+    assert web_app._seconds_env("CLOCKWORK_X", 5.0) == 12.5
+    monkeypatch.setenv("CLOCKWORK_X", "0")
+    assert web_app._seconds_env("CLOCKWORK_X", 5.0) == 0.0
+    for bad in ("-1", "soon", ""):
+        monkeypatch.setenv("CLOCKWORK_X", bad)
+        assert web_app._seconds_env("CLOCKWORK_X", 5.0) == 5.0
+    monkeypatch.delenv("CLOCKWORK_X")
+    assert web_app._seconds_env("CLOCKWORK_X", 5.0) == 5.0
+
+
+def test_zero_max_stale_reads_systemctl_on_every_load_and_zero_keepwarm_starts_no_thread(
+    monkeypatch,
+):
+    web_app.clear_status_cache()
+    calls = []
+    monkeypatch.setattr(
+        web_app, "_batch_unit_statuses_uncached", lambda units: calls.append(1) or [{}]
+    )
+    monkeypatch.setattr(web_app, "_STATUS_MAX_STALE_S", 0.0)
+    monkeypatch.setattr(web_app, "_STATUS_KEEPWARM_S", 0.0)
+    monkeypatch.setattr(web_app, "_keepwarm_started", False)
+    units = [("a.timer", "user")]
+    web_app._batch_unit_statuses(units)
+    web_app._batch_unit_statuses(units)
+    assert len(calls) == 2
+    assert web_app._keepwarm_started is False
+
+
+def test_zero_max_stale_starts_no_keepwarm_thread_even_with_an_interval(monkeypatch):
+    monkeypatch.setattr(web_app, "_STATUS_MAX_STALE_S", 0.0)
+    monkeypatch.setattr(web_app, "_STATUS_KEEPWARM_S", 30.0)
+    monkeypatch.setattr(web_app, "_keepwarm_started", False)
+    web_app._start_keepwarm()
+    assert web_app._keepwarm_started is False
+
+
+def test_update_rate_reports_the_values_in_effect(monkeypatch):
+    monkeypatch.setattr(web_app, "_STATUS_TTL_S", 5.0)
+    monkeypatch.setattr(web_app, "_STATUS_MAX_STALE_S", 60.0)
+    monkeypatch.setattr(web_app, "_STATUS_KEEPWARM_S", 30.0)
+    client = web_app.app.test_client()
+    response = client.get("/api/update-rate")
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.get_json() == {
+        "summary": "statuses ≤ 60 s old · refreshed every 30 s",
+        "settings": {
+            "CLOCKWORK_STATUS_TTL": 5.0,
+            "CLOCKWORK_STATUS_MAX_STALE": 60.0,
+            "CLOCKWORK_STATUS_KEEPWARM": 30.0,
+        },
+    }
+    monkeypatch.setattr(web_app, "_STATUS_KEEPWARM_S", 0.0)
+    assert client.get("/api/update-rate").get_json()["summary"] == "statuses ≤ 60 s old"
+    monkeypatch.setattr(web_app, "_STATUS_MAX_STALE_S", 0.0)
+    assert client.get("/api/update-rate").get_json()["summary"] == "statuses read on every load"
