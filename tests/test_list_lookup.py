@@ -67,7 +67,7 @@ def test_lookup_caches_results_and_provider_failure():
     class Broken:
         calls = 0
 
-        def lookup(self, kind, query):
+        def lookup(self, kind, query, region="us"):
             self.calls += 1
             raise OSError("provider blocked")
 
@@ -115,3 +115,66 @@ def test_lookup_rejects_unknown_kind_and_empty_query():
         lookup.lookup("unknown", "thing")
     with pytest.raises(ValueError):
         lookup.lookup("shopping", "  ")
+
+
+@pytest.mark.parametrize(
+    ("kind", "sources"),
+    [
+        ("shopping", ["Amazon.co.jp", "Rakuten", "Yahoo! Shopping"]),
+        ("groceries", ["Amazon.co.jp", "LOHACO", "Rakuten"]),
+        ("movies", ["TMDB", "IMDb", "JustWatch"]),
+        ("music", ["Spotify", "Apple Music", "Bandcamp"]),
+    ],
+)
+def test_japan_region_links_to_japanese_providers(kind, sources):
+    lookup = list_lookup.AutomaticListLookup(network_enabled=False, region="jp")
+
+    results, _, _ = lookup.lookup(kind, "牛乳")
+
+    assert [result["source"] for result in results] == sources
+
+
+def test_japanese_search_links_encode_the_query():
+    lookup = list_lookup.AutomaticListLookup(network_enabled=False)
+
+    results, _, _ = lookup.lookup("shopping", "牛乳", "jp")
+
+    encoded = urllib.parse.quote("牛乳")
+    assert results[0]["url"] == f"https://www.amazon.co.jp/s?k={encoded}"
+    assert results[1]["url"] == f"https://search.rakuten.co.jp/search/mall/{encoded}/"
+
+
+def test_regions_are_cached_separately_and_can_be_overridden():
+    lookup = list_lookup.AutomaticListLookup(network_enabled=False, region="jp")
+
+    japan, _, _ = lookup.lookup("shopping", "lamp")
+    states, _, cached = lookup.lookup("shopping", "lamp", "us")
+
+    assert not cached
+    assert japan[0]["source"] == "Amazon.co.jp"
+    assert states[0]["source"] == "Amazon"
+
+
+def test_japan_web_lookup_sets_the_locale_and_keeps_japanese_paths():
+    html = """
+    <a class="result__a" href="https://music.apple.com/us/album/1">US page</a>
+    <a class="result__a" href="https://music.apple.com/jp/album/1">JP page</a>
+    """
+    seen = []
+
+    def open_request(request, timeout):
+        seen.append(urllib.parse.parse_qs(request.data.decode()))
+        return _Response(html.encode())
+
+    adapter = list_lookup.DuckDuckGoLookupAdapter(opener=open_request, min_interval=0)
+    results = adapter.lookup("music", "album", region="jp")
+
+    assert [result.title for result in results] == ["JP page"]
+    assert seen[0]["kl"] == ["jp-jp"]
+
+
+def test_lookup_rejects_unknown_region():
+    with pytest.raises(ValueError, match="Unsupported lookup region"):
+        list_lookup.AutomaticListLookup(region="mars")
+    with pytest.raises(ValueError, match="Unsupported lookup region"):
+        list_lookup.AutomaticListLookup(network_enabled=False).lookup("shopping", "lamp", "mars")

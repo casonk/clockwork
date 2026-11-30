@@ -430,6 +430,13 @@ DuckDuckGo HTML request with stable provider search links. Shopping searches Ama
 Target, eBay and Best Buy; Groceries searches Walmart, Kroger, Instacart and Target; movies search
 TMDB, IMDb and JustWatch; music searches Spotify, Apple Music, Bandcamp and YouTube.
 
+Those are the `us` stores, the default. The `jp` region searches Amazon.co.jp, Rakuten, Yahoo!
+Shopping and Yodobashi for Shopping; Amazon.co.jp, LOHACO and Rakuten for Groceries; and the Japanese
+JustWatch and Apple Music storefronts. Direct search links cover the first three providers of each
+list. Set `CLOCKWORK_LOOKUP_REGION=jp` on the web service to change the default, or pick **Lookup
+region** at the top of a list page to override it in that browser. Item titles are sent as written; they
+are not translated.
+
 Results are cached in memory for six hours, only `http` and `https` results on the configured
 provider domains are returned, and no candidate changes the list. Two browser requests run at a
 time and rows outside the viewport wait until they are near it. The item title and optional year

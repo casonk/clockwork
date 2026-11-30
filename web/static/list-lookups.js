@@ -1,4 +1,45 @@
 document.addEventListener('DOMContentLoaded', () => {
+  const REGION_KEY = 'clockwork-lookup-region';
+  const REGION_NAMES = { us: 'United States', jp: 'Japan' };
+
+  function storedRegion() {
+    try {
+      const value = localStorage.getItem(REGION_KEY);
+      return Object.hasOwn(REGION_NAMES, value || '') ? value : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  const region = storedRegion();
+
+  // A per-browser store region. "Default" follows the server's CLOCKWORK_LOOKUP_REGION.
+  function addRegionPicker() {
+    const main = document.querySelector('main');
+    if (!main || !document.querySelector('[data-auto-lookup]')) return null;
+    const label = document.createElement('label');
+    label.style.cssText = 'display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-bottom:8px;color:var(--muted);font-size:12px;';
+    label.textContent = 'Lookup region';
+    const select = document.createElement('select');
+    select.style.cssText = 'background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 6px;font:inherit;';
+    for (const [value, name] of [['', 'Default'], ...Object.entries(REGION_NAMES)]) {
+      select.add(new Option(name, value, false, value === region));
+    }
+    select.addEventListener('change', () => {
+      try {
+        if (select.value) localStorage.setItem(REGION_KEY, select.value);
+        else localStorage.removeItem(REGION_KEY);
+      } catch (_) {
+        return;
+      }
+      window.location.reload();
+    });
+    label.append(select);
+    main.prepend(label);
+    return select;
+  }
+
+  const picker = addRegionPicker();
   const rows = [...document.querySelectorAll('[data-auto-lookup][data-needed="true"]')];
   if (!rows.length) return;
 
@@ -28,10 +69,13 @@ document.addEventListener('DOMContentLoaded', () => {
     panel.dataset.state = 'loading';
     panel.textContent = 'Looking online…';
     const params = new URLSearchParams({ q: row.dataset.lookupQuery });
+    if (region) params.set('region', region);
     try {
       const response = await fetch(`/api/list-lookup/${encodeURIComponent(row.dataset.lookupKind)}?${params}`);
       const payload = await response.json();
       if (!response.ok || !payload.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      const fallback = REGION_NAMES[payload.default_region];
+      if (picker && fallback) picker.options[0].text = `Default (${fallback})`;
       render(row, payload);
     } catch (_) {
       panel.dataset.state = 'error';
