@@ -331,6 +331,107 @@ def test_completed_show_replaces_its_exact_seeding_links_and_prunes_source(tmp_p
     assert not pack.exists()
 
 
+def _link(link: Path, target) -> Path:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+    return link
+
+
+def test_prune_dead_links_removes_only_vanished_targets(tmp_path):
+    root = tmp_path / "watch"
+    season = root / "shows" / "Moved Show (2000)" / "Season 01"
+    moved = _link(season / "Moved.S01E01.mkv", tmp_path / "downloads" / "Moved.S01E01.mkv")
+    relative = _link(season / "Moved.S01E02.mkv", "../../../Gone Pack/Moved.S01E02.mkv")
+    movie = _link(root / "movies" / "Drama" / "Gone (2001)" / "Gone.mkv", tmp_path / "gone.mkv")
+    kept_source = _touch(tmp_path / "downloads" / "Kept.S01E01.mkv")
+    kept = _link(root / "shows" / "Kept Show" / "Season 01" / "Kept.S01E01.mkv", kept_source)
+    real = _touch(root / "shows" / "Kept Show" / "Season 01" / "Kept.S01E02.mkv")
+    hidden = _link(root / "shows" / ".release" / "old.mkv", tmp_path / "gone.mkv")
+
+    removed = ml.prune_dead_links(root)
+
+    assert sorted(link for link, _ in removed) == sorted([moved, relative, movie])
+    assert not (root / "shows" / "Moved Show (2000)").exists()
+    assert (root / "movies" / "Drama").is_dir() and not movie.parent.exists()
+    assert kept.is_symlink() and real.is_file() and hidden.is_symlink()
+    assert ml.prune_dead_links(root) == []
+
+
+def test_prune_dead_links_keeps_a_target_on_another_filesystem(tmp_path):
+    link = _link(tmp_path / "episode.mkv", tmp_path / "unmounted" / "episode.mkv")
+
+    assert ml._target_vanished(link, tmp_path.stat().st_dev)
+    assert not ml._target_vanished(link, tmp_path.stat().st_dev + 1)
+
+
+def test_prune_dead_links_keeps_a_link_when_a_parent_cannot_be_read(tmp_path, monkeypatch):
+    blocked = tmp_path / "blocked"
+    link = _link(tmp_path / "episode.mkv", blocked / "episode.mkv")
+    device = tmp_path.stat().st_dev
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self == blocked:
+            raise PermissionError(13, "Permission denied")
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+
+    assert not ml._target_vanished(link, device)
+
+
+def test_prune_dead_links_keeps_a_link_when_no_parent_can_be_found(tmp_path, monkeypatch):
+    link = _link(tmp_path / "episode.mkv", tmp_path / "gone" / "episode.mkv")
+    device = tmp_path.stat().st_dev
+
+    def stat(self, *args, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        vanished = ml._target_vanished(link, device)
+
+    assert not vanished
+
+
+def test_prune_dead_links_keeps_what_it_cannot_judge_or_remove(tmp_path, monkeypatch, capsys):
+    assert ml.prune_dead_links(tmp_path / "missing") == []
+    root = tmp_path / "watch"
+    loop = root / "shows" / "Loop" / "loop.mkv"
+    _link(loop, loop)
+    stuck = _link(root / "shows" / "Stuck" / "stuck.mkv", tmp_path / "gone.mkv")
+
+    def refuse(self, missing_ok=False):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+    assert ml.prune_dead_links(root) == []
+    assert loop.is_symlink() and stuck.is_symlink()
+    assert "dead link left in place" in capsys.readouterr().err
+
+
+def test_sync_replaces_a_dead_link_once_the_pack_has_moved(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "watch"
+    pack = root / "Joe.Pickett.S01.1080p.BluRay.x265"
+    episode = _touch(pack / "Joe.Pickett.S01E01.mkv")
+    stale = _link(
+        root / "shows" / "Joe Pickett" / "Season 01" / episode.name,
+        tmp_path / "downloads" / pack.name / episode.name,
+    )
+    monkeypatch.setattr(ml, "tracked_names", lambda _root: ({pack.name}, None))
+    args = ["--root", str(root), "--db", str(tmp_path / "c.sqlite")]
+    args += ["--journal", str(tmp_path / "j.jsonl"), "organize", "--offline"]
+
+    assert ml.main(args) == 0
+    assert not stale.exists() and stale.is_symlink()  # a dry run changes nothing
+
+    assert ml.main([*args, "--apply"]) == 0
+    links = [path for path in stale.parent.iterdir() if path.is_symlink()]
+    assert [path.resolve() for path in links] == [episode]  # renamed to the library's style
+    assert "removed dead link" in capsys.readouterr().out
+
+
 def test_organize_splits_movie_collections_into_one_folder_per_title(tmp_path):
     root = tmp_path / "watch"
     pack = root / "Harry.Potter.Complete.Collection.2001-2011.1080p.BluRay.x264.DTS-ETRG"
