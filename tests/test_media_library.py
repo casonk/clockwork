@@ -380,6 +380,20 @@ def test_prune_dead_links_keeps_a_link_when_a_parent_cannot_be_read(tmp_path, mo
     assert not ml._target_vanished(link, device)
 
 
+def test_prune_dead_links_keeps_a_link_when_no_parent_can_be_found(tmp_path, monkeypatch):
+    link = _link(tmp_path / "episode.mkv", tmp_path / "gone" / "episode.mkv")
+    device = tmp_path.stat().st_dev
+
+    def stat(self, *args, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        vanished = ml._target_vanished(link, device)
+
+    assert not vanished
+
+
 def test_prune_dead_links_keeps_what_it_cannot_judge_or_remove(tmp_path, monkeypatch, capsys):
     assert ml.prune_dead_links(tmp_path / "missing") == []
     root = tmp_path / "watch"
