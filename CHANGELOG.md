@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The web UI refuses a placeholder or short (under 32 characters) `CLOCKWORK_WEB_SECRET` and signs sessions with a random key instead. **Upgrade note:** put a long random value in `~/.config/clockwork/clockwork-web.env` to keep sessions across restarts.
 - Automatic list lookups have a `jp` store region (Amazon.co.jp, Rakuten, Yahoo! Shopping, Yodobashi; LOHACO for groceries; Japanese JustWatch and Apple Music). `us` stays the default: set `CLOCKWORK_LOOKUP_REGION`, or use **Lookup region** on a list page for one browser.
 - The library sync removes dead episode links, left behind when Magneto or the organizer moves a linked download, so the episode can be filed again.
 - Safari tests for the library player: `scripts/safari-test.sh` runs them in emulated WebKit on Linux, and a `Safari` workflow runs them in desktop Safari and the iPad Simulator on macOS (`docs/safari-testing.md`).
