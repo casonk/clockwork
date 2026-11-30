@@ -4,8 +4,28 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import secrets
 import ssl
 from urllib.parse import urlparse
+
+MIN_SESSION_SECRET_LENGTH = 32
+
+
+def session_secret(configured: str) -> tuple[str, str | None]:
+    """Return the key that signs web sessions, and a warning if *configured* was refused.
+
+    A short or template value is guessable, so anyone could sign a session with it. Such a
+    value is replaced by a random key, which lasts until the process restarts. The warning
+    never repeats the value.
+    """
+    if not configured:
+        return secrets.token_hex(32), None
+    if len(configured) >= MIN_SESSION_SECRET_LENGTH and "change-me" not in configured.lower():
+        return configured, None
+    return secrets.token_hex(32), (
+        "CLOCKWORK_WEB_SECRET is a placeholder or shorter than "
+        f"{MIN_SESSION_SECRET_LENGTH} characters; using a random key until the next restart."
+    )
 
 
 def env_truthy(name: str) -> bool:

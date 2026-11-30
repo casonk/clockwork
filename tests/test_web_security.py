@@ -50,3 +50,25 @@ def test_same_origin_host_requires_matching_host_and_port():
         is True
     )
     assert security.same_origin_host("https://clockwork.example/", "127.0.0.1:5000") is False
+
+
+@pytest.mark.parametrize(
+    "configured",
+    ["change-me-before-install", "tiny-value", "CHANGE-ME-" + "x" * 40],
+)
+def test_guessable_session_secrets_are_replaced_without_echoing_them(configured):
+    secret, warning = security.session_secret(configured)
+
+    assert secret != configured
+    assert len(secret) >= security.MIN_SESSION_SECRET_LENGTH
+    assert warning and configured not in warning
+
+
+def test_long_session_secret_is_kept_and_an_unset_one_is_silent():
+    configured = "k" * security.MIN_SESSION_SECRET_LENGTH
+    assert security.session_secret(configured) == (configured, None)
+
+    first, warning = security.session_secret("")
+    second, _ = security.session_secret("")
+    assert warning is None
+    assert first != second

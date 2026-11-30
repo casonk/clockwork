@@ -65,6 +65,18 @@ python3 web/app.py
 systemctl --user start clockwork-web.service
 ```
 
+Keep the session secret in owner-only `~/.config/clockwork/clockwork-web.env`, which the
+example manifest loads, never in a manifest or unit file. Create it once:
+
+```bash
+(umask 077; mkdir -p ~/.config/clockwork
+ python3 -c 'import secrets; print("CLOCKWORK_WEB_SECRET=" + secrets.token_urlsafe(48))' \
+   >> ~/.config/clockwork/clockwork-web.env)
+```
+
+A placeholder or a value shorter than 32 characters is refused with a warning, and a random
+key is used until the next restart.
+
 On macOS, the web UI automatically uses `launchctl` for user-scope status and
 control instead of invoking Linux-only `systemctl`/`journalctl`. System-scope
 launchd operations fail closed because Clockwork does not install LaunchDaemons.
