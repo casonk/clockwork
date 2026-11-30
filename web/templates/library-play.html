@@ -353,6 +353,15 @@
     markCaptions();
   }
 
+  // Called on the next video's tracks before they go in. Safari applies `default` late, and
+  // disabling an already disabled track does not stop it, so Off needs the attribute gone.
+  function preferSubtitles(media, label) {
+    const tracks = Array.from(media.querySelectorAll("track"));
+    const wanted = tracks.find(function (track) { return track.getAttribute("label") === label; });
+    if (label !== null && !wanted) return;
+    tracks.forEach(function (track) { track.toggleAttribute("default", track === wanted); });
+  }
+
   function closeCaptions() {
     const list = document.getElementById("captions-list");
     if (!list || list.hidden) return false;
@@ -432,6 +441,7 @@
         else video.removeAttribute(name);
       });
       const subtitles = subtitleChoice();
+      preferSubtitles(nextVideo, subtitles);
       replaceChildren(video, nextVideo);
 
       const currentQuality = select.value;

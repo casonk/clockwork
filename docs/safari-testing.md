@@ -49,7 +49,8 @@ On a Mac of your own, install the extra
 On the simulator an extra step screenshots Safari's own caption menu, windowed and over the
 fullscreen player (`ios-simulator-native-<mode>-caption-menu.png`, with the accessibility trees
 beside them). It records evidence and asserts nothing, because the page cannot measure a menu the
-system draws.
+system draws. It has not captured that menu yet: in the runs so far the iPad Simulator never showed
+the video's control bar after a tap, so the step skips.
 
 ## When the simulator job fails
 

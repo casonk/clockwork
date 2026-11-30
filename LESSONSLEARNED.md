@@ -26,6 +26,9 @@ should change how future sessions work in this repo.
   tap on an element without text calibrates with an overlay that element fullscreen hides; tap
   natively there. On a cold simulator allow Appium well over its 5 s web view default (27 s was
   measured), and retry a tap that fails while the element is still being located.
+- Safari applies a `<track default>` after `loadedmetadata`, and disabling an already disabled
+  track does not stop it. To carry a subtitle choice, set the `default` attributes before the
+  tracks are inserted. Playwright's Linux WebKit does not apply the default at all, so it missed this.
 - **Every wait in a pause-file consumer must acknowledge the pause.** The upscaler honoured an ECU pause in its other waits but not while idling for playback, so a scheduled GPU job that asked during a stream timed out and failed. When adding a waiting state, check the pause file inside it and test that a request made during that state is acknowledged.
 - A destructive library control must be limited to the same entries the page exposes. Resolve the
   target under its configured root without following symlinks, refuse the root itself, and before
