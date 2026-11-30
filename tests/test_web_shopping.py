@@ -556,6 +556,53 @@ def test_get_shopping_shows_items(client):
     assert b'<details class="subcategory" data-type="Uncategorized"' in resp.data
     assert b"All categories" in resp.data
     assert b"All subcategories" in resp.data
+    assert b'data-lookup-kind="shopping"' in resp.data
+    assert b'data-lookup-query="T-Shirt"' in resp.data
+    assert b"list-lookups.js" in resp.data
+
+
+def test_list_lookup_endpoint_returns_adapter_candidates(client, monkeypatch):
+    class Lookups:
+        def lookup(self, kind, query):
+            assert (kind, query) == ("shopping", "Desk lamp")
+            return (
+                [
+                    {
+                        "title": "A useful lamp",
+                        "url": "https://www.example.test/lamp",
+                        "source": "Example",
+                        "kind": "result",
+                    }
+                ],
+                None,
+                False,
+            )
+
+    monkeypatch.setattr(web_app, "_LIST_LOOKUPS", Lookups())
+    response = client.get("/api/list-lookup/shopping?q=Desk+lamp")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "ok": True,
+        "kind": "shopping",
+        "query": "Desk lamp",
+        "candidates": [
+            {
+                "title": "A useful lamp",
+                "url": "https://www.example.test/lamp",
+                "source": "Example",
+                "kind": "result",
+            }
+        ],
+        "cached": False,
+        "error": None,
+    }
+
+
+def test_list_lookup_endpoint_rejects_invalid_requests(client):
+    assert client.get("/api/list-lookup/unknown?q=thing").status_code == 400
+    assert client.get("/api/list-lookup/shopping").status_code == 400
+    assert client.get(f"/api/list-lookup/shopping?q={'x' * 201}").status_code == 400
 
 
 def test_shopping_category_views_group_by_type(sample_shopping_data):

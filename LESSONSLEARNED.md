@@ -36,10 +36,10 @@ should change how future sessions work in this repo.
 - A range selector must drive every range-dependent visualization. Keep charts calendar-aligned and
   zero-fill missing periods; otherwise sparse activity is displayed as consecutive dates and a
   dashboard can silently render a different period than its selected summary.
-- Search inference across providers must remain user-triggered and non-mutating. YouTube search has
-  quota costs and a title is not a durable cross-service identity, so show a direct search link by
-  default, fetch only a small cached set of candidates on request, and never save or queue a result
-  until the user explicitly chooses it.
+- Keep credentialed or quota-consuming search inference user-triggered. Automatic public-web
+  lookup is safe only when it is paced, cached, read-only, bounded to rows near the viewport, and
+  falls back to deterministic provider search links. A title is not a durable cross-service
+  identity, so never save, link, or queue a candidate until the user explicitly chooses it.
 - Never aim a working-tree-changing git command at a checkout that holds someone else's
   uncommitted work. `git apply` without `--cached` or `--check`, `reset --hard`,
   `checkout -- <path>`, `restore`, `clean -f` and `stash` all rewrite it, and `git -C <path>`
@@ -81,6 +81,11 @@ should change how future sessions work in this repo.
   the torrent data. Skip any destination that already exists. For a seeding
   movie that remains at the watch root, link the UI directly to its safe
   library player URL; a broad list entry may expose several explicit matches.
+  If torrent status is unavailable, fail closed for every root entry rather
+  than trusting mount ownership. Once a show is no longer tracked, consolidate
+  it by atomically replacing only symlinks that resolve to the exact source;
+  otherwise the existing links prevent the orphaned root pack from ever being
+  pruned.
 - Watch history must follow stable title and season/episode identity when an
   organizer changes an episode's path. Prefer an exact path match, then recover
   unmatched episodes by normalized show title and episode code so filing does

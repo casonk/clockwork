@@ -62,6 +62,7 @@ try:
         grandmaster,
         home_cards,
         integrations,
+        list_lookup,
         media_library,
         placeholders,
         providers,
@@ -95,6 +96,7 @@ except ModuleNotFoundError:
     import grandmaster
     import home_cards
     import integrations
+    import list_lookup
     import media_library
     import personal_library as personal_media
     import placeholders
@@ -181,6 +183,10 @@ TRADILITY_WEB_URL = os.environ.get("CLOCKWORK_TRADILITY_WEB_URL", "").strip()
 _OLLAMA_BASE = os.environ.get("CREW_CHIEF_URL", "http://localhost:11434")
 _OLLAMA_MODEL = os.environ.get("CLOCKWORK_GROCERY_MODEL", "qwen2.5-coder:7b")
 _SUGGEST_MODEL = os.environ.get("CLOCKWORK_SUGGEST_MODEL", _OLLAMA_MODEL)
+_LIST_LOOKUPS = list_lookup.AutomaticListLookup(
+    network_enabled=os.environ.get("CLOCKWORK_LIST_LOOKUP_NETWORK", "1") != "0",
+    cache_seconds=max(60, int(os.environ.get("CLOCKWORK_LIST_LOOKUP_CACHE_SECONDS", "21600"))),
+)
 WATCH_DIR = Path(os.environ.get("CLOCKWORK_WATCH_DIR", "/mnt/16tb-sata/watch"))
 # Additional dirs to scan for library check (e.g. Magneto/Transmission download dir).
 # Colon-separated. Defaults to the Magneto default download location.
@@ -4611,6 +4617,28 @@ def _find_shopping_category(data: dict, name: str) -> dict | None:
     return next((c for c in data["categories"] if c["name"] == name), None)
 
 
+@app.get("/api/list-lookup/<kind>")
+def api_list_lookup(kind: str):
+    """Return cached online candidates without changing a personal list."""
+    query = request.args.get("q", "").strip()
+    if len(query) > 200:
+        return jsonify({"ok": False, "error": "Lookup query is too long."}), 400
+    try:
+        candidates, error, cached = _LIST_LOOKUPS.lookup(kind, query)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(
+        {
+            "ok": True,
+            "kind": kind,
+            "query": query,
+            "candidates": candidates,
+            "cached": cached,
+            "error": error,
+        }
+    )
+
+
 @app.get("/shopping")
 def shopping():
     data = load_shopping()
@@ -5161,6 +5189,10 @@ def _build_series_library(title: str, year: int | None, torrents: list[dict]) ->
 
 def _normalize_media_title(s: str) -> str:
     s = s.lower()
+    # Release names commonly spell ``and`` as either ``&`` or a standalone
+    # ``n`` (for example, "Ed, Edd n Eddy").  Canonicalize the conjunction
+    # before punctuation is discarded so list titles compare consistently.
+    s = s.replace("&", " and ")
     s = re.sub(r"[\._]", " ", s)  # dots/underscores → space
     s = re.sub(r"\[.*?\]", " ", s)  # [1080p], [YTS.MX], ...
     s = re.sub(r"\([^)]*\)", " ", s)  # (1999), (2008), (2007-2009)
@@ -5168,6 +5200,7 @@ def _normalize_media_title(s: str) -> str:
     s = re.sub(r"\b\d{4}\b", " ", s)  # bare year tokens
     s = re.sub(r"\bwww\.\S+", " ", s)  # www.UIndex.org prefixes
     s = re.sub(r"[^a-z0-9 ]", " ", s)  # strip remaining punctuation
+    s = re.sub(r"\bn\b", "and", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -5209,7 +5242,15 @@ def _titles_match(norm_title: str, norm_entry: str) -> bool:
     if not sig:
         sig = set(title_words)
     entry_words = set(norm_entry.split())
-    return bool(sig) and sig <= entry_words
+    # A list title may have been entered with a harmless word boundary that a
+    # release title does not use ("anchor man" / "Anchorman").  Permit one or
+    # more adjacent pairs to be covered by their joined release token while
+    # still requiring every other significant title word.
+    covered = sig & entry_words
+    for left, right in zip(title_words, title_words[1:], strict=False):
+        if left + right in entry_words:
+            covered.update({left, right} & sig)
+    return bool(sig) and sig <= covered
 
 
 # Common public announce trackers appended to every constructed magnet link.
@@ -5533,6 +5574,7 @@ SIMPLE_LIST_CONFIGS = {
             "apple_tv_kind",
             "apple_tv_id",
             "apple_tv_url",
+            "release_title",
         ],
     },
     "read": {
@@ -8992,6 +9034,26 @@ def _watch_release_conflict(inventory: dict, category: str, release_name: str) -
     return None
 
 
+def _remember_watch_release(title: str, year: str, category: str, release_name: str) -> None:
+    """Keep the selected release's parsed title as a deterministic library alias."""
+    alias = media_library.parse_release_name(release_name).title.strip()
+    if not alias or _same_media_title(_normalize_media_title(title), _normalize_media_title(alias)):
+        return
+    data = load_simple_list("watch")
+    for cat in data["categories"]:
+        if str(cat.get("name") or "").casefold() != category.casefold():
+            continue
+        for item in cat["items"]:
+            if str(item.get("title") or "").casefold() != title.casefold():
+                continue
+            item_year = str(item.get("year") or "").strip()
+            if year and item_year and item_year != year:
+                continue
+            item["release_title"] = alias
+            save_simple_list("watch", data)
+            return
+
+
 @app.get("/api/watch-check")
 def watch_check_status():
     """Describe the library check endpoint for tooling (the to-watch "Library API" link).
@@ -9080,7 +9142,10 @@ def watch_check():
         if not title:
             results.append({"found": False, "match": None, "url": None})
             continue
-        norm = _normalize_media_title(title)
+        norms = [_normalize_media_title(title)]
+        release_title = str(item.get("release_title") or "").strip()
+        if release_title:
+            norms.append(_normalize_media_title(release_title))
         year = str(item.get("year") or "").strip()
         category = str(item.get("category") or "").lower()
         wanted_kind = (
@@ -9089,13 +9154,13 @@ def watch_check():
         candidates = [
             entry
             for entry in entries
-            if _titles_match(norm, entry["norm"])
+            if any(_titles_match(norm, entry["norm"]) for norm in norms)
             and (not year or entry["year"] is None or str(entry["year"]) == year)
         ]
         best = max(
             candidates,
             key=lambda entry: (
-                entry["norm"] == norm,
+                entry["norm"] in norms,
                 entry["kind"] == wanted_kind,
                 entry["year"] is not None and str(entry["year"]) == year,
                 bool(entry["url"]),
@@ -9965,6 +10030,8 @@ def torrent_add():
             )
     ok, err = _proxy_to_magneto(magnet, host)
     if ok:
+        if not media_kind and title and release_name and category:
+            _remember_watch_release(title, year, category, release_name)
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": err}), 502
 

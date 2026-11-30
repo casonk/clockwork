@@ -109,6 +109,11 @@
     .group-toggle[aria-expanded="false"]::before { content:"\25B8 "; }
     .group-collapsed { display:none !important; }
     .item { scroll-margin-top:96px; }
+    .item[data-auto-lookup] { flex-wrap:wrap; }
+    .lookup-results { width:100%; padding:0 0 5px 34px; display:flex; flex-wrap:wrap; gap:5px 9px; color:var(--muted); font-size:11px; }
+    .lookup-candidate { color:var(--accent); text-decoration:none; overflow-wrap:anywhere; }
+    .lookup-candidate:hover { text-decoration:underline; }
+    .lookup-search { color:var(--muted); }
     .item.row-flash { animation:row-flash 2.4s ease-out; }
     @keyframes row-flash { 0%, 40% { box-shadow:inset 0 0 0 2px var(--accent); background:var(--surface3); } 100% { box-shadow:inset 0 0 0 2px transparent; } }
     @media (prefers-reduced-motion: reduce) { .item.row-flash { animation:none; box-shadow:inset 0 0 0 2px var(--accent); } }
@@ -320,7 +325,7 @@
           {% endif %}
           {% set find_torrent = cfg.key == "watch" %}
           {% set find_media = cfg.key in ("read", "listen") and not item[cfg.status] %}
-          <div class="item" data-group="{{ grp }}"{% if cfg.key == "invest" and invest_anchors.get(cat.name ~ "|" ~ value) %} id="{{ invest_anchors[cat.name ~ "|" ~ value] }}"{% endif %}{% if cfg.key in ("watch", "read", "listen") %} data-title="{{ value }}" data-year="{{ item.year or '' }}" data-category="{{ cat.name }}"{% elif cfg.key == "invest" %} data-invest-anchor="item:{{ cat.name }}:{{ value }}"{% endif %}>
+          <div class="item" data-group="{{ grp }}"{% if cfg.key == "invest" and invest_anchors.get(cat.name ~ "|" ~ value) %} id="{{ invest_anchors[cat.name ~ "|" ~ value] }}"{% endif %}{% if cfg.key in ("watch", "read", "listen") %} data-title="{{ value }}" data-year="{{ item.year or '' }}" data-category="{{ cat.name }}"{% if cfg.key == "watch" %} data-release-title="{{ item.release_title or '' }}"{% endif %}{% elif cfg.key == "invest" %} data-invest-anchor="item:{{ cat.name }}:{{ value }}"{% endif %}{% if cfg.key in ("watch", "listen") %} data-auto-lookup data-needed="{{ 'false' if item[cfg.status] else 'true' }}" data-lookup-kind="{{ 'movies' if cfg.key == 'watch' else 'music' }}" data-lookup-query="{{ value }}{% if item.year %} {{ item.year }}{% endif %}"{% endif %}>
             <form method="post" action="/{{ cfg.page }}/toggle-item">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="category" value="{{ cat.name }}">
@@ -449,6 +454,7 @@
               <input type="hidden" name="item" value="{{ value }}">
               <button class="delete-btn" type="submit" title="Remove">x</button>
             </form>
+            {% if cfg.key in ("watch", "listen") and not item[cfg.status] %}<div class="lookup-results" data-lookup-results aria-live="polite">Waiting to look online…</div>{% endif %}
           </div>
           {% if find_torrent or find_media %}<div class="search-panel" data-group="{{ grp }}" hidden></div>{% endif %}
         {% else %}
@@ -900,6 +906,7 @@
     if (!items.length) { if (announce) flash('No items to check.', 'error'); return; }
     const titles = items.map(item => ({
       title: item.dataset.title, year: item.dataset.year, category: item.dataset.category,
+      release_title: item.dataset.releaseTitle,
     }));
     btn.disabled = true;
     try {
@@ -1178,5 +1185,6 @@
 })();
 </script>
 {% endif %}
+{% if cfg.key in ("watch", "listen") %}<script src="{{ url_for('static', filename='list-lookups.js') }}" defer></script>{% endif %}
 </body>
 </html>
