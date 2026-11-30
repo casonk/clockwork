@@ -1,0 +1,248 @@
+"""The library player in Safari: the subtitle menu in and out of fullscreen.
+
+Skipped unless ``CLOCKWORK_SAFARI_TARGET`` is set; run it with ``scripts/safari-test.sh``
+(``docs/safari-testing.md``). A real app serves a two-episode library built in a temp directory.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+from werkzeug.serving import make_server
+
+from tests.safari_support import WaitTimeout, open_page
+
+TARGET = os.environ.get("CLOCKWORK_SAFARI_TARGET", "").strip()
+pytestmark = pytest.mark.skipif(not TARGET, reason="set CLOCKWORK_SAFARI_TARGET to test in Safari")
+
+SHOW = "shows/Demo Show (2020)/Season 01"
+CLIP_SECONDS = 30
+# Safari needs H.264 and AAC; which H.264 encoder ffmpeg has differs between systems.
+H264_ENCODERS = ("libx264", "libopenh264", "h264_videotoolbox")
+
+FULLSCREEN_ID = (
+    "() => (document.fullscreenElement || document.webkitFullscreenElement || {}).id || ''"
+)
+MODES = "() => [...document.querySelectorAll('#player track')].map(t => t.track.mode)"
+CUE = """() => [...document.querySelectorAll('#player track')]
+  .filter(t => t.track.mode === 'showing')
+  .flatMap(t => [...(t.track.activeCues || [])].map(c => c.text)).join('|')"""
+MENU = """() => [...document.querySelectorAll('#captions-list button')].map(button => {
+  const box = button.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  return {
+    text: button.textContent.replace('✓ ', ''),
+    onScreen: box.width > 0 && box.x >= 0 && box.y >= 0
+      && box.right <= innerWidth && box.bottom <= innerHeight,
+    clickable: hit === button,
+  };
+})"""
+MENU_OPEN = "() => !document.getElementById('captions-list').hidden"
+MENU_CLOSED = "() => document.getElementById('captions-list').hidden"
+
+
+def _clip(path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.fail("ffmpeg is needed to make the test video")
+    errors = []
+    for encoder in H264_ENCODERS:
+        result = subprocess.run(
+            [ffmpeg, "-loglevel", "error", "-y"]
+            + ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24"]
+            + ["-f", "lavfi", "-i", "sine=frequency=300"]
+            + ["-t", str(CLIP_SECONDS), "-c:v", encoder, "-pix_fmt", "yuv420p", "-b:v", "300k"]
+            + ["-c:a", "aac", "-movflags", "+faststart", str(path)],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            return
+        errors.append(f"{encoder}: {result.stderr.strip()[-200:]}")
+    pytest.fail("ffmpeg could not encode H.264:\n" + "\n".join(errors))
+
+
+@pytest.fixture()
+def player_url(tmp_path, monkeypatch):
+    """The first episode's player page on a loopback server with nothing live behind it."""
+    monkeypatch.setenv("CLOCKWORK_WEB_AUTOGENERATE_CRON", "0")
+    monkeypatch.setenv("CLOCKWORK_WATCH_LOG_FILE", str(tmp_path / "watch-log.jsonl"))
+    from web import app as web_app
+
+    media = web_app.media_library
+    pages = __import__("sys").modules[web_app.library_pages.import_name]
+    root = tmp_path / "watch"
+    season = root / SHOW
+    season.mkdir(parents=True)
+    first = season / "Demo_Show_S01E01_360p.mp4"
+    _clip(first)
+    shutil.copyfile(first, season / "Demo_Show_S01E02_360p.mp4")
+    for episode in (1, 2):
+        for language in ("en", "es"):
+            (season / f"Demo_Show_S01E0{episode}_360p.{language}.srt").write_text(
+                f"1\n00:00:00,000 --> 00:00:59,000\n{language} episode {episode}\n"
+            )
+    database = tmp_path / "library.sqlite"
+    connection = media.connect(database)
+    media.scan_library(
+        root,
+        connection,
+        providers=[],
+        prober=lambda _path: media.StreamInfo(width=640, height=360, video_codec="h264"),
+    )
+    connection.close()
+    monkeypatch.setattr(media, "LIBRARY_ROOT", root)
+    monkeypatch.setattr(media, "CATALOG_DB", database)
+    monkeypatch.setattr(media, "RENAME_JOURNAL", tmp_path / "journal.jsonl")
+    monkeypatch.setattr(pages.upscale, "note_playback", lambda: None)
+    monkeypatch.setitem(web_app.app.config, "SECRET_KEY", "test-secret")
+    server = make_server("127.0.0.1", 0, web_app.app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        path = quote(f"{SHOW}/{first.name}")
+        yield f"http://127.0.0.1:{server.server_port}/library/play/{path}"
+    finally:
+        server.shutdown()
+        thread.join(timeout=10)
+
+
+@pytest.fixture()
+def page(player_url):
+    with open_page(TARGET) as browser:
+        browser.open(player_url)
+        browser.js("() => { localStorage.clear(); return true; }")
+        browser.open(player_url)
+        browser.wait("() => document.getElementById('player').readyState >= 1", timeout=60)
+        yield browser
+
+
+@pytest.fixture()
+def shots(tmp_path):
+    directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or tmp_path / "shots")
+    directory.mkdir(parents=True, exist_ok=True)
+    return lambda page, name: page.screenshot(directory / f"{TARGET}-{name}.png")
+
+
+def _check_menu(page, shots, name):
+    page.click("#captions")
+    page.wait(MENU_OPEN)
+    shots(page, name)
+    items = page.js(MENU)
+    assert [item["text"] for item in items] == ["Off", "en", "es"], items
+    assert all(item["onScreen"] and item["clickable"] for item in items), items
+
+
+def _pick(page, position):
+    """Choose a menu row, counted from 1: Off, en, es."""
+    page.click(f"#captions-list button:nth-child({position})")
+    page.wait(MENU_CLOSED)
+
+
+def _enter_fullscreen(page):
+    page.click("#fullscreen")
+    page.wait(f"() => ({FULLSCREEN_ID})() === 'stage'")
+    time.sleep(1.5)  # let the system's transition finish before measuring positions
+
+
+def _autoplay_into_next_episode(page):
+    page.js("""() => {
+          const video = document.getElementById('player');
+          video.muted = true;
+          video.play();
+          return true;
+        }""")
+    page.wait("() => !document.getElementById('player').paused")
+    page.js(
+        "() => { const v = document.getElementById('player'); v.currentTime = v.duration - 1;"
+        " return true; }"
+    )
+    # The player counts down before it swaps the next episode into the same page.
+    page.wait(
+        "() => location.pathname.includes('E02')"
+        " && document.getElementById('player').readyState >= 1",
+        timeout=60,
+    )
+    time.sleep(1)
+
+
+def test_subtitle_menu_in_and_out_of_fullscreen(page, shots):
+    _check_menu(page, shots, "window")
+    page.click("#captions")
+    page.wait(MENU_CLOSED)
+
+    _enter_fullscreen(page)
+    _check_menu(page, shots, "fullscreen")
+    _pick(page, 3)
+    assert page.js(MODES) == ["disabled", "showing"]
+    page.wait(f"() => ({CUE})() === 'es episode 1'")
+
+    _check_menu(page, shots, "fullscreen-spanish")
+    _pick(page, 1)
+    assert page.js(MODES) == ["disabled", "disabled"]
+    assert page.js(FULLSCREEN_ID) == "stage"
+
+
+def test_subtitle_menu_follows_autoplay_in_fullscreen(page, shots):
+    _enter_fullscreen(page)
+    _autoplay_into_next_episode(page)
+    assert page.js(FULLSCREEN_ID) == "stage"
+
+    _check_menu(page, shots, "next-episode")
+    _pick(page, 3)
+    assert page.js(MODES) == ["disabled", "showing"]
+    page.wait(f"() => ({CUE})() === 'es episode 2'")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="known bug: the Fullscreen button swapped in by autoplay has no click handler",
+)
+def test_fullscreen_button_still_works_after_autoplay(page):
+    _enter_fullscreen(page)
+    _autoplay_into_next_episode(page)
+    page.click("#fullscreen")
+    with contextlib.suppress(WaitTimeout):
+        page.wait(f"() => ({FULLSCREEN_ID})() === ''", timeout=5)
+    assert page.js(FULLSCREEN_ID) == ""
+
+
+@pytest.mark.skipif(TARGET != "ios-simulator", reason="needs the simulator's native controls")
+def test_record_safari_caption_menu_in_fullscreen(page, shots):
+    """Evidence, not a check: screenshot Safari's own caption menu over the fullscreen stage.
+
+    The menu is drawn by iPadOS, so the page cannot measure it. Review the screenshot and the
+    accessibility tree saved beside it.
+    """
+    _enter_fullscreen(page)
+    driver = page.driver
+    page.click("#player")  # show the native controls
+    time.sleep(1)
+    web_context = driver.current_context
+    driver.switch_to.context("NATIVE_APP")
+    try:
+        shots(page, "native-controls")
+        directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or ".")
+        (directory / "native-controls.xml").write_text(driver.page_source, encoding="utf-8")
+        words = ("subtitle", "caption", "media selection", "more")
+        predicate = " OR ".join(f"label CONTAINS[c] '{word}'" for word in words)
+        buttons = driver.find_elements(
+            "-ios predicate string", f"type == 'XCUIElementTypeButton' AND ({predicate})"
+        )
+        if not buttons:
+            pytest.skip("no native caption button found; see native-controls.xml")
+        buttons[-1].click()
+        time.sleep(1.5)
+        shots(page, "native-caption-menu")
+        (directory / "native-caption-menu.xml").write_text(driver.page_source, encoding="utf-8")
+    finally:
+        driver.switch_to.context(web_context)

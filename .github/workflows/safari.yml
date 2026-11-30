@@ -1,0 +1,91 @@
+name: Safari
+
+# The library player in real Safari: desktop on macOS, and on a simulated iPad.
+# See docs/safari-testing.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/safari.yml
+      - scripts/safari-test.sh
+      - tests/safari/**
+      - tests/safari_support.py
+      - tests/test_library_player_safari.py
+      - web/templates/library-base.html
+      - web/templates/library-play.html
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  safari:
+    name: ${{ matrix.target }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [safari, ios-simulator]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install the app, the browser drivers and ffmpeg
+        run: |
+          brew install ffmpeg
+          python -m pip install -e ".[dev,safari]"
+
+      - name: Allow safaridriver
+        if: matrix.target == 'safari'
+        run: sudo safaridriver --enable
+
+      - uses: actions/setup-node@v7
+        if: matrix.target == 'ios-simulator'
+        with:
+          node-version: "24"
+
+      - name: Install Appium
+        if: matrix.target == 'ios-simulator'
+        run: |
+          npm install --global appium@4.0.2
+          appium driver install xcuitest@13.8.5
+
+      - name: Boot an iPad simulator
+        if: matrix.target == 'ios-simulator'
+        run: |
+          udid="$(xcrun simctl list devices available --json | python tests/safari/pick_ipad.py)"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl list devices booted
+          echo "CLOCKWORK_SIM_UDID=$udid" >> "$GITHUB_ENV"
+
+      - name: Start Appium
+        if: matrix.target == 'ios-simulator'
+        run: |
+          mkdir -p safari-shots
+          nohup appium --port 4723 --log-no-colors > safari-shots/appium.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl --silent --fail http://127.0.0.1:4723/status && exit 0
+            sleep 1
+          done
+          cat safari-shots/appium.log
+          exit 1
+
+      - name: Test the player
+        run: scripts/safari-test.sh ${{ matrix.target }}
+
+      - name: Keep screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: safari-${{ matrix.target }}
+          path: safari-shots/
+          if-no-files-found: ignore
+          retention-days: 14

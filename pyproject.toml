@@ -34,6 +34,8 @@ Changelog = "https://github.com/casonk/clockwork/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "black", "flask>=3.0", "tomlkit>=0.12"]
 web = ["flask>=3.0", "tomlkit>=0.12"]
+# Browser drivers for tests/test_library_player_safari.py (docs/safari-testing.md).
+safari = ["playwright>=1.50", "selenium>=4.20", "Appium-Python-Client>=4"]
 
 [project.scripts]
 clockwork = "clockwork.cli:main"
