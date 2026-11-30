@@ -5066,6 +5066,83 @@ def _with_disk_downloads(torrents: list[dict]) -> tuple[list[dict], list[str]]:
     return list(torrents) + extra, errors
 
 
+# An untouched-for-this-long rule keeps the mover away from a file still being written or one
+# Magneto is about to move itself.
+_ORPHAN_SETTLE_SECONDS = 600
+
+
+def _library_link_targets() -> list[Path]:
+    """Where the library's symlinks point; moving one of those sources would break the link."""
+    targets: list[Path] = []
+    for folder, dirs, files in os.walk(WATCH_DIR):
+        for name in (*dirs, *files):
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                targets.append(Path(os.path.realpath(path)))
+    return targets
+
+
+def _orphan_blocker(entry: Path, videos: list[Path], now: float) -> str | None:
+    """Why an untracked download must stay where it is, or ``None`` if it can move."""
+    if _has_incomplete_files(entry):
+        return "in progress"
+    files = [entry] if entry.is_file() else [path for path in entry.rglob("*") if not path.is_dir()]
+    for path in files:
+        info = path.lstat()
+        if now - max(info.st_mtime, info.st_ctime) < _ORPHAN_SETTLE_SECONDS:
+            return "changed too recently"
+    # A torrent removed part way can leave full-length files with unwritten holes.
+    if any(video.stat().st_blocks * 512 < video.stat().st_size for video in videos):
+        return "has unwritten gaps"
+    return None
+
+
+def _move_orphaned_downloads(torrents: list[dict]) -> dict:
+    """Move finished videos that Transmission no longer lists into the library root.
+
+    Magneto moves a download into the library only while Transmission still lists it. One removed
+    first (files kept) would otherwise sit in the torrent dir, invisible to the library, for good.
+    The library organizer sorts whatever lands in the root. Call this only with a torrent list
+    that was really read: an unknown torrent may still be downloading or seeding.
+    """
+    tracked = {str(t.get("name") or "") for t in torrents}
+    result: dict = {"moved": [], "skipped": [], "errors": []}
+    links: list[Path] | None = None
+    now = time.time()
+    for src_dir in _EXTRA_WATCH_DIRS:
+        if src_dir.resolve().is_relative_to(WATCH_DIR.resolve()):
+            continue
+        try:
+            entries = sorted(src_dir.iterdir())
+        except OSError:
+            continue  # _disk_downloads reports the unreadable directory
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name in tracked or entry.is_symlink():
+                continue
+            try:
+                videos = media_library._video_files(entry, include_extras=True)
+                if not videos:
+                    continue
+                reason = _orphan_blocker(entry, videos, now)
+                if reason is None:
+                    if links is None:
+                        links = _library_link_targets()
+                    source = entry.resolve()
+                    if any(target.is_relative_to(source) for target in links):
+                        reason = "the library already links to it"
+                destination = WATCH_DIR / entry.name
+                if reason is None and os.path.lexists(destination):
+                    reason = "the library root already has this name"
+                if reason is not None:
+                    result["skipped"].append(f"{entry.name}: {reason}")
+                    continue
+                os.rename(entry, destination)
+                result["moved"].append(entry.name)
+            except OSError as exc:
+                result["errors"].append(f"{entry.name}: {exc.strerror or exc}")
+    return result
+
+
 def _show_folder_title(folder: str) -> tuple[str, int | None]:
     """Split a library folder like ``Joe Pickett (2021)`` into title and year."""
     match = re.match(r"^(.*?)\s*\((\d{4})\)$", folder)
@@ -5074,21 +5151,30 @@ def _show_folder_title(folder: str) -> tuple[str, int | None]:
     return folder, None
 
 
-def auto_file_completed_series() -> dict:
-    """File completed episodes into the show folders that already exist in the library.
+def auto_file_completed_downloads() -> dict:
+    """File finished downloads that nothing else will pick up.
 
     Runs without a live torrent and without a button press, so a finished download is
-    never stranded by removing it from Transmission. It only fills existing show folders;
-    new shows are still started from To Watch.
+    never stranded by removing it from Transmission. Videos Transmission no longer lists move
+    into the library root. Episodes it still lists (or any, while Magneto is down) are linked
+    into show folders that already exist.
     """
     try:
         torrents = _completed_local_torrents()
         status_error = ""
-    except Exception as exc:  # Magneto down: disk-only filing is still valid
+    except Exception as exc:  # Magneto down: linking is still valid, moving is not
         torrents = []
         status_error = str(exc)
+    orphans: dict = {"moved": [], "skipped": [], "errors": []}
+    if not status_error:
+        orphans = _move_orphaned_downloads(torrents)
     torrents, disk_errors = _with_disk_downloads(torrents)
-    result: dict = {"linked": [], "skipped": [], "errors": list(disk_errors)}
+    result: dict = {
+        "moved": orphans["moved"],
+        "linked": [],
+        "skipped": orphans["skipped"],
+        "errors": [*disk_errors, *orphans["errors"]],
+    }
     if status_error:
         result["errors"].append(f"magneto status unavailable: {status_error}")
     shows = WATCH_DIR / media_library.SHOWS

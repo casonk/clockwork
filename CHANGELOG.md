@@ -2,6 +2,8 @@
 
 ## Unreleased
 - Automatic list lookups have a `jp` store region (Amazon.co.jp, Rakuten, Yahoo! Shopping, Yodobashi; LOHACO for groceries; Japanese JustWatch and Apple Music). `us` stays the default: set `CLOCKWORK_LOOKUP_REGION`, or use **Lookup region** on a list page for one browser.
+- A finished movie removed from Transmission before Magneto moved it no longer stays out of the library. The `clockwork-series-filing` job now moves videos Transmission no longer lists from the torrent folder into the library root, and its manifest names that folder (without it the job scanned the unused default and always reported nothing to do).
+- The library player has a **Subtitles** menu beside Fullscreen. Safari misplaces its own caption menu in that fullscreen view, leaving it unclickable.
 - Wanted Shopping items, needed Groceries, unwatched movies and unlistened music now look online automatically as their rows approach the viewport. A paced, cached web-search adapter keeps only approved provider domains, and stable provider searches remain available when result parsing is blocked. Lookups are read-only and never mark, link or rewrite a list item.
 - The AI upscaler ignores a render request that nothing would render (a deleted or finished video, a stray path). Such an entry at the front of the list made every background render give up at its first check. Tests no longer write to the checkout's request and failure lists.
 - `deploy/k3s/enable-gpu-runtime.sh` turns on package signature checks for NVIDIA's repository, whose own file leaves them off, and trusts its key only by fingerprint. `--repo-only` fixes an existing install.

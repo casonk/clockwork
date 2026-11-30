@@ -476,6 +476,14 @@ should change how future sessions work in this repo.
   Classify environment errors (CUDA init, no device) as "pause and retry", never as a mark on the
   item, and self-heal marks that an earlier version wrongly wrote.
 
+### 2026-11-30 — A disk-driven backstop must cover every media type and prove where it looks
+
+- The disk-driven filing added for series did not cover movies: one removed from Transmission
+  within minutes of finishing was never moved into the library. It also scanned the default
+  torrent folder, which exists but is empty on this host, so it logged "0 filed" and looked
+  healthy. Set the folder in every unit that scans it (not only the web service), print the
+  scanned paths, and check the installed job against a real file.
+
 ### 2026-11-20 — Scripts that call the `/to-code` API need the page's session token
 
 - The JSON API rejects cross-origin writes with 403. A script must first load the page (`GET /to-code`) with a cookie jar,
