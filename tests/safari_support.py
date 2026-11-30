@@ -21,6 +21,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TARGETS = ("webkit", "safari", "ios-simulator")
+CLICK_ATTEMPTS = 4
+# Appium errors raised while it is still locating the element, before it taps it.
+_UNTAPPED = ("stale element", "does not exist in cache", "calibration overlay has not observed")
 
 
 class WaitTimeout(Exception):
@@ -82,7 +85,21 @@ class WebDriverPage(Page):
         return self.driver.execute_script(f"return ({function})();")
 
     def click(self, selector):
-        self.driver.find_element("css selector", selector).click()
+        """Click, finding the element again if the system lost it before tapping.
+
+        On a simulator that is still settling, Appium's native tap can fail to hold on to the
+        element. Only those failures are retried, so a delivered tap is never repeated.
+        """
+        for attempt in range(1, CLICK_ATTEMPTS + 1):
+            try:
+                self.driver.find_element("css selector", selector).click()
+                return
+            except Exception as error:  # selenium is imported only for the targets that need it
+                message = str(error).lower()
+                if attempt == CLICK_ATTEMPTS or not any(sign in message for sign in _UNTAPPED):
+                    raise
+                print(f"retrying the click on {selector} (attempt {attempt}): {message[:120]}")
+                time.sleep(2)
 
     def screenshot(self, path):
         self.driver.save_screenshot(str(path))

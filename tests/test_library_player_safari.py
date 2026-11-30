@@ -209,6 +209,28 @@ def test_fullscreen_button_still_works_after_autoplay(page):
     _enter_fullscreen(page)
 
 
+@pytest.mark.parametrize(
+    ("row", "modes"),
+    [(1, ["disabled", "disabled"]), (3, ["disabled", "showing"])],
+    ids=["off", "spanish"],
+)
+def test_subtitle_choice_carries_into_the_next_episode(page, row, modes):
+    page.click("#captions")
+    page.wait(MENU_OPEN)
+    _pick(page, row)
+    _autoplay_into_next_episode(page)
+    page.wait("() => document.getElementById('player').currentTime > 0.5")
+    assert page.js(MODES) == modes
+
+
+def test_file_links_name_the_next_episode_after_autoplay(page):
+    link = """() => decodeURIComponent(
+      document.querySelector('a[href*="download=1"]').getAttribute('href'))"""
+    assert "S01E01" in page.js(link)
+    _autoplay_into_next_episode(page)
+    assert "S01E02" in page.js(link)
+
+
 def _native_buttons(driver, words):
     """Buttons iPadOS shows whose label holds one of *words*, without the page's own button."""
     predicate = " OR ".join(f"label CONTAINS[c] '{word}'" for word in words)
@@ -231,40 +253,46 @@ def test_record_safari_caption_menu(page, shots, mode):
 
     if mode == "fullscreen":
         _enter_fullscreen(page)
-    # Played and paused, the video offers its full control bar.
-    page.js("""() => {
-          const video = document.getElementById('player');
-          video.muted = true;
-          video.play().then(() => setTimeout(() => video.pause(), 500));
-          return true;
-        }""")
+    play = """() => {
+      const video = document.getElementById('player');
+      video.muted = true;
+      video.play();
+      return true;
+    }"""
+    page.js(play)
     page.wait("() => document.getElementById('player').currentTime > 0.3")
-    time.sleep(1)
     driver = page.driver
     web_context = driver.current_context
     directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or ".")
+    words = ("subtitle", "caption", "media selection")
 
     def record(name):
         shots(page, f"native-{mode}-{name}")
         tree = directory / f"native-{mode}-{name}.xml"
         tree.write_text(driver.page_source, encoding="utf-8")
 
-    driver.switch_to.context("NATIVE_APP")
+    def summon_controls(name):
+        """Tap the video off its centre button, screenshot at once, and look for the buttons."""
+        driver.switch_to.context("NATIVE_APP")
+        # Tap the screen itself. A web element tap on the video makes Appium calibrate with an
+        # overlay in the document, which sits under a fullscreen element and never sees the tap.
+        size = driver.get_window_size()
+        driver.execute_script(
+            "mobile: tap", {"x": size["width"] // 4, "y": size["height"] * 38 // 100}
+        )
+        time.sleep(0.5)
+        record(name)
+        return _native_buttons(driver, words) or _native_buttons(driver, ("more",))
+
     try:
-        words = ("subtitle", "caption", "media selection")
-        if not _native_buttons(driver, words):
-            # Tap the screen itself to bring up the controls. A web element tap on the video makes
-            # Appium calibrate with an overlay in the document, which sits under a fullscreen
-            # element and never sees the tap.
-            size = driver.get_window_size()
-            driver.execute_script(
-                "mobile: tap", {"x": size["width"] // 2, "y": size["height"] * 35 // 100}
-            )
-            time.sleep(1)
-        record("controls")
-        buttons = _native_buttons(driver, words) or _native_buttons(driver, ("more",))
+        buttons = summon_controls("controls-playing")
         if not buttons:
-            pytest.skip(f"no native caption button found; see native-{mode}-controls.xml")
+            # Controls fade while playing; a paused video keeps them.
+            driver.switch_to.context(web_context)
+            page.js("() => { document.getElementById('player').pause(); return true; }")
+            buttons = summon_controls("controls-paused")
+        if not buttons:
+            pytest.skip(f"no native caption button found; see native-{mode}-controls-*")
         buttons[-1].click()
         time.sleep(1.5)
         record("caption-menu")

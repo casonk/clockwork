@@ -70,11 +70,14 @@
   <span id="mode-badge" class="badge kind"
         data-converted="streaming: {{ media.video_codec or 'video' }}{% if media.pixel_format and '10' in media.pixel_format %} 10-bit{% endif %} → h264"
         title="Converted to H.264/AAC on the server while you watch"></span>
-  {% if info.quality %}<span class="badge quality">{{ info.quality }}</span>{% endif %}
-  {% if info.audio_codec %}<span class="badge">{{ info.audio_codec }}{% if info.channels %} {{ info.channels }}ch{% endif %}</span>{% endif %}
-  <span class="badge">{{ info.size }}</span>
-  <a class="btn" href="{{ url_for('library_pages.media_file', rel=info.rel, download=1) }}">⬇ Download</a>
-  <a class="btn" href="{{ url_for('library_pages.title_page', rel=title_rel) }}">← Back to title</a>
+  {# Everything here describes the current file: go() swaps it when autoplay moves on. #}
+  <span id="file-facts" style="display:contents">
+    {% if info.quality %}<span class="badge quality">{{ info.quality }}</span>{% endif %}
+    {% if info.audio_codec %}<span class="badge">{{ info.audio_codec }}{% if info.channels %} {{ info.channels }}ch{% endif %}</span>{% endif %}
+    <span class="badge">{{ info.size }}</span>
+    <a class="btn" href="{{ url_for('library_pages.media_file', rel=info.rel, download=1) }}">⬇ Download</a>
+    <a class="btn" href="{{ url_for('library_pages.title_page', rel=title_rel) }}">← Back to title</a>
+  </span>
 </div>
 <div class="panel" id="versions" style="margin-top:12px">
   <div class="small muted" style="margin-bottom:6px">Versions</div>
@@ -335,6 +338,21 @@
     button.className = on ? "btn primary" : "btn";
   }
 
+  // The viewer's choice as it stands: a track label, or null for off.
+  function subtitleChoice() {
+    const showing = subtitleTracks().find(function (track) { return track.mode === "showing"; });
+    return showing ? showing.label : null;
+  }
+
+  // A label the video does not have leaves its own default alone.
+  function chooseSubtitles(label) {
+    const tracks = subtitleTracks();
+    const wanted = tracks.find(function (track) { return track.label === label; });
+    if (label !== null && !wanted) return;
+    tracks.forEach(function (track) { track.mode = track === wanted ? "showing" : "disabled"; });
+    markCaptions();
+  }
+
   function closeCaptions() {
     const list = document.getElementById("captions-list");
     if (!list || list.hidden) return false;
@@ -413,6 +431,7 @@
         if (nextVideo.hasAttribute(name)) video.setAttribute(name, nextVideo.getAttribute(name));
         else video.removeAttribute(name);
       });
+      const subtitles = subtitleChoice();
       replaceChildren(video, nextVideo);
 
       const currentQuality = select.value;
@@ -421,6 +440,10 @@
         ? currentQuality : "original";
       const nextBadge = nextPage.getElementById("mode-badge");
       if (nextBadge) badge.dataset.converted = nextBadge.dataset.converted || "";
+
+      const facts = document.getElementById("file-facts");
+      const nextFacts = nextPage.getElementById("file-facts");
+      if (facts && nextFacts) replaceChildren(facts, nextFacts);
 
       const currentVersions = document.getElementById("versions");
       const nextVersions = nextPage.getElementById("versions");
@@ -436,6 +459,8 @@
       video.currentTime = 0;
       autoStartPending = true;
       video.autoplay = true;
+      // After the browser has applied the new tracks' defaults, or they would override this.
+      video.addEventListener("loadedmetadata", function () { chooseSubtitles(subtitles); }, { once: true });
       load(select.value, true);
     } catch (_error) {
       window.location.href = nextUrl;

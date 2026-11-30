@@ -55,4 +55,5 @@ system draws.
 
 `safari-shots/appium.log`, in the job's artifact, carries timestamps. Appium waits for Safari to
 announce itself to the web inspector; the tests raise that limit from Appium's 5 seconds
-(`webviewConnectTimeout`) because a loaded runner can take longer.
+(`webviewConnectTimeout`) because a loaded runner can take longer (27 s and 5.3 s were measured).
+A click that fails before the tap, as on a simulator that is still settling, is retried.

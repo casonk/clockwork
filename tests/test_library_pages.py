@@ -348,6 +348,15 @@ def test_play_page_keeps_a_subtitle_menu_inside_the_fullscreen_stage(client, pro
     assert 'id="captions"' in stage and 'id="captions-list"' in stage
 
 
+def test_play_page_groups_what_describes_the_file_for_autoplay_to_swap(client, probed):
+    html = client.get(
+        "/library/play/shows/Breaking Bad (2008)/Season 01/Breaking_Bad_S01E01_1080p.mkv"
+    ).get_data(as_text=True)
+    facts = html.split('id="file-facts"', 1)[1].split('id="versions"', 1)[0]
+    assert "download=1" in facts and "Back to title" in facts
+    assert 'getElementById("file-facts")' in html
+
+
 def test_stream_routes_serve_playlist_segments_and_subtitles(client, probed, tmp_path, monkeypatch):
     segment_file = tmp_path / "seg_1.ts"
     segment_file.write_bytes(b"\x47" * 188)
