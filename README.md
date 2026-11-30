@@ -1021,6 +1021,9 @@ black --check --diff .
 pytest -q
 ```
 
+`scripts/safari-test.sh` runs the library player tests in Safari's engine; see
+[Safari testing](docs/safari-testing.md) for real Safari and the iPad Simulator.
+
 ## Contributing
 
 See `CONTRIBUTING.md`.

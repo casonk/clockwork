@@ -1,0 +1,10 @@
+# A Playwright server for the WebKit Safari tests (scripts/safari-test.sh builds and runs it).
+# The server and the Python client must be the same Playwright version.
+ARG PLAYWRIGHT_VERSION
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
+ARG PLAYWRIGHT_VERSION
+RUN npm install --global --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" \
+ && npm cache clean --force
+USER pwuser
+# Unauthenticated: it binds loopback only, also under --network=host.
+CMD ["sh", "-c", "exec playwright run-server --host 127.0.0.1 --port ${PORT:-3011}"]
