@@ -10,6 +10,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [codecov:2026-11-25] **Raise patch coverage on PR #243: 85% patched, 3 changed lines have no test coverage.** Files: web/app.py (3 missing, 85%). Add tests for the uncovered lines. (codecov-pr:243, https://github.com/casonk/clockwork/pull/243#issuecomment-7155560694)
 - [ ] [codecov:2026-11-25] **Raise patch coverage on PR #239: 88.4615% patched, 15 changed lines have no test coverage.** Files: web/system_units.py (9 missing, 86.76%), web/app.py (6 missing, 90.32%). Add tests for the uncovered lines. (codecov-pr:239, https://github.com/casonk/clockwork/pull/239#issuecomment-7152377709)
 - [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
 
