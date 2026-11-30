@@ -103,6 +103,18 @@ sudoers drop-in (`config/sudoers/clockwork-web`) and a wrapper script
 (`config/scripts/clockwork-system-install`) so only the specific commands needed
 run as root.
 
+The Grandmaster Clock page (`/grandmaster`) also has a **System units** section: a Restart button for each unit in
+`config/system-units.toml` (the PIN gate and Auto Pass web by default). The same sudoers drop-in allows exactly
+`systemctl restart <unit>` for those units and nothing broader, so keep the two lists in step (a test checks it).
+Critical units need their name typed to confirm. Each repo group (and each system unit with a checkout) has a
+**Deploy** button: it fast-forwards the checkout to `origin/main` and restarts the repo's running user apps. It
+refuses unless the checkout is on `main` with a clean tree, never restarts the web UI itself, and lists system and
+critical units as "restart needed" for their own button. After changing the drop-in, install it again:
+
+```bash
+sudo cp config/sudoers/clockwork-web /etc/sudoers.d/clockwork-web && sudo visudo -c
+```
+
 ### Investment allocation targets
 
 The `/to-invest` page can sync a private holdings aggregate selected with
@@ -194,6 +206,11 @@ python3 web/media_library.py search --director fincher --year-from 1990
   watch root until the torrent is removed. If Magneto is unreachable, anything
   owned by the `transmission` user is skipped the same way, and a show pack in
   that state is linked rather than renamed.
+- Each applied sync deletes dead symlinks under `movies/` and `shows/` (and
+  the folders that leaves empty). A linked episode dies when Magneto or the
+  organizer later moves its source; removing the link lets the real file be
+  filed. A link whose target is unreadable or on another filesystem is kept.
+  The journal names every link removed and its old target.
 - Every title gets its own folder. Multi-movie packs are split into one
   folder per film, and feature films inside a show pack (`S05M01 ...`) are
   filed under `movies/`. Subtitles and external audio tracks (`.ac3`, `.dts`,
@@ -257,6 +274,8 @@ Library pages (`web/library_pages.py`):
   sources) and every lower step of 1440p, 1080p (8 Mb/s), 720p (4 Mb/s),
   480p (1.5 Mb/s) and 360p (0.8 Mb/s). Switching continues from the same moment, stops the
   previous quality's transcoder, and is remembered per browser.
+  A Subtitles menu beside Fullscreen picks a track or Off. It is part of the page,
+  so it stays usable in fullscreen, where Safari misplaces its own caption menu.
 - The ECU (`ecu`) observes the active HLS `ffmpeg` process as GPU activity. Set a
   matching `[[activities]]` entry in its local config with `process = "ffmpeg"`,
   `priority = "live"`, and `preempt = true`. Lower-priority ECU leases then
@@ -271,13 +290,18 @@ Library pages (`web/library_pages.py`):
   the items needing attention (still seeding, duplicate copies, no metadata),
   and the recent rename batches with the undo command.
 
-`examples/clockwork/series-filing.toml` optionally runs
-`scripts/file_completed_series.py` every ten minutes. It supplements Magneto's
-live torrent list with completed entries still present in
-`CLOCKWORK_TORRENT_DIRS`, then links episodes only into show folders that
-already exist. This keeps files left behind by Magneto's remove-with-data-kept
-flow discoverable without guessing that an unknown download should create a
-new library title.
+`examples/clockwork/series-filing.toml` runs `scripts/file_completed_series.py`
+every ten minutes, covering downloads Magneto's own filing misses. Magneto moves
+a finished download into the library only while Transmission still lists it, so
+the job moves videos Transmission no longer lists (removed with data kept) from
+`CLOCKWORK_TORRENT_DIRS` into the library root, where the organizer sorts them.
+It moves nothing while Magneto is unreachable, and leaves in place anything with
+`.part` files or unwritten gaps, changed in the last ten minutes, already linked
+from the library, or whose name the library root already has. Episodes still
+listed by Transmission are linked into show folders that already exist.
+
+Set `CLOCKWORK_TORRENT_DIRS` for this job to the same folder as Magneto's
+`MAGNETO_DOWNLOAD_DIR`; the job prints the folders it scanned.
 
 ### Read and listen libraries
 
@@ -408,6 +432,22 @@ interface, so a new service is one subclass plus its item fields in `_simple_lis
 
 A link-only provider needs no credentials: its 🍎 link and "Link <service>" form appear on the
 item automatically, and it is saved through `POST /<page>/link-provider/<provider id>`.
+
+### Automatic list lookups
+
+Wanted items on **Shopping**, needed items on **Groceries**, unwatched items on **To Watch** and
+unlistened items on **To Listen** look online automatically when their rows approach the viewport.
+`web/list_lookup.py` owns the shared adapter contract and combines one paced, domain-filtered
+DuckDuckGo HTML request with stable provider search links. Shopping searches Amazon, Walmart,
+Target, eBay and Best Buy; Groceries searches Walmart, Kroger, Instacart and Target; movies search
+TMDB, IMDb and JustWatch; music searches Spotify, Apple Music, Bandcamp and YouTube.
+
+Results are cached in memory for six hours, only `http` and `https` results on the configured
+provider domains are returned, and no candidate changes the list. Two browser requests run at a
+time and rows outside the viewport wait until they are near it. The item title and optional year
+are sent to DuckDuckGo; no list status, category, receipt data or account credential is sent. Set
+`CLOCKWORK_LIST_LOOKUP_NETWORK=0` to disable parsed web results while retaining direct provider
+searches, or change `CLOCKWORK_LIST_LOOKUP_CACHE_SECONDS` to adjust the cache lifetime.
 
 ### Spotify (To Listen)
 
@@ -558,6 +598,10 @@ All settings are environment variables, documented with their defaults in
 service at `nice 19` / idle IO; the Manage page shows its progress and starts or
 stops it. `python3 web/upscale.py queue` lists what is left.
 
+Renders can run on the host (the default) or each in a K3s GPU pod, chosen with
+`deploy/deploy.sh`; the queue, ECU lease and web controls stay on the host either
+way. See [`docs/deployment.md`](docs/deployment.md).
+
 Paths are resolved inside `CLOCKWORK_WATCH_DIR` only; anything outside it or
 hidden returns 404.
 
@@ -586,6 +630,18 @@ The same page also registers placeholder cards: a Home card for a page that is n
 in the gitignored `config/placeholders.json` (`CLOCKWORK_PLACEHOLDERS_FILE`), shown on Home as planned, and
 kept out of the services menu. Registering one adds a To Code item for the repository group and repository
 you name. Removing the card leaves that backlog item.
+
+### Update rate of the index page
+
+The index page's unit statuses are cached so a load does not wait on `systemctl`. How fresh they are is set per service with environment variables in its unit file (seconds; `0` is allowed, an unusable value falls back to the default):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CLOCKWORK_STATUS_TTL` | 5 | reuse an answer this long without refreshing it |
+| `CLOCKWORK_STATUS_MAX_STALE` | 60 | serve an older answer up to this long while a background refresh runs; `0` reads `systemctl` on every load |
+| `CLOCKWORK_STATUS_KEEPWARM` | 30 | background refresh interval; `0` turns it off |
+
+Any change you make from the page (any POST) drops the cache, so it never shows the state from before your own click. `GET /api/update-rate` reports the values in effect, which tachometer's Service latency page shows beside each service.
 
 ## mTLS and Caddy
 

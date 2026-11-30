@@ -12,8 +12,20 @@ should change how future sessions work in this repo.
 - Keep entries concise and action-oriented.
 - Do not use this file for transient status updates or full session logs.
 
+## Tests Can Write Live History
+
+- Redirecting a list's data file does not redirect its history file, and the default is the
+  checkout's `config/`. `tests/conftest.py` redirects every `*_HISTORY_FILE` of the web app;
+  keep new history paths under that suffix so the fixture covers them.
+
 ## Lessons
 
+- **Every wait in a pause-file consumer must acknowledge the pause.** The upscaler honoured an ECU pause in its other waits but not while idling for playback, so a scheduled GPU job that asked during a stream timed out and failed. When adding a waiting state, check the pause file inside it and test that a request made during that state is acknowledged.
+- A destructive library control must be limited to the same entries the page exposes. Resolve the
+  target under its configured root without following symlinks, refuse the root itself, and before
+  recursive deletion reject hidden, linked, special, or unsupported content the user could not
+  see. Make confirmation work for mouse, touch, and keyboard: arm on the first activation and
+  submit only on the second, with a short reset window and CSRF protection on the POST.
 - Keep bulk media and finished derivatives on the capacity disk, but put
   resumable transcoding chunks and live HLS segments on fast scratch. Preserve
   an HDD-local pointer so independent web and worker processes agree on partial
@@ -24,10 +36,10 @@ should change how future sessions work in this repo.
 - A range selector must drive every range-dependent visualization. Keep charts calendar-aligned and
   zero-fill missing periods; otherwise sparse activity is displayed as consecutive dates and a
   dashboard can silently render a different period than its selected summary.
-- Search inference across providers must remain user-triggered and non-mutating. YouTube search has
-  quota costs and a title is not a durable cross-service identity, so show a direct search link by
-  default, fetch only a small cached set of candidates on request, and never save or queue a result
-  until the user explicitly chooses it.
+- Keep credentialed or quota-consuming search inference user-triggered. Automatic public-web
+  lookup is safe only when it is paced, cached, read-only, bounded to rows near the viewport, and
+  falls back to deterministic provider search links. A title is not a durable cross-service
+  identity, so never save, link, or queue a candidate until the user explicitly chooses it.
 - Never aim a working-tree-changing git command at a checkout that holds someone else's
   uncommitted work. `git apply` without `--cached` or `--check`, `reset --hard`,
   `checkout -- <path>`, `restore`, `clean -f` and `stash` all rewrite it, and `git -C <path>`
@@ -69,6 +81,11 @@ should change how future sessions work in this repo.
   the torrent data. Skip any destination that already exists. For a seeding
   movie that remains at the watch root, link the UI directly to its safe
   library player URL; a broad list entry may expose several explicit matches.
+  If torrent status is unavailable, fail closed for every root entry rather
+  than trusting mount ownership. Once a show is no longer tracked, consolidate
+  it by atomically replacing only symlinks that resolve to the exact source;
+  otherwise the existing links prevent the orphaned root pack from ever being
+  pruned.
 - Watch history must follow stable title and season/episode identity when an
   organizer changes an episode's path. Prefer an exact path match, then recover
   unmatched episodes by normalized show title and episode code so filing does
@@ -459,8 +476,30 @@ should change how future sessions work in this repo.
   Classify environment errors (CUDA init, no device) as "pause and retry", never as a mark on the
   item, and self-heal marks that an earlier version wrongly wrote.
 
+### 2026-11-30 — A disk-driven backstop must cover every media type and prove where it looks
+
+- The disk-driven filing added for series did not cover movies: one removed from Transmission
+  within minutes of finishing was never moved into the library. It also scanned the default
+  torrent folder, which exists but is empty on this host, so it logged "0 filed" and looked
+  healthy. Set the folder in every unit that scans it (not only the web service), print the
+  scanned paths, and check the installed job against a real file.
+
 ### 2026-11-20 — Scripts that call the `/to-code` API need the page's session token
 
 - The JSON API rejects cross-origin writes with 403. A script must first load the page (`GET /to-code`) with a cookie jar,
   read the CSRF token, and send it as `X-CSRF-Token`; items are matched by exact title, repository and category.
   The 403 is the guard working, not an outage.
+
+### 2026-11-29 — Git hooks export `GIT_DIR`, and the pre-push hook runs the tests
+
+- A test that created its own repository passed from a shell but, inside the pre-push hook, ran `git init` and
+  `git add` against this one: it set `core.bare=true` in the shared config, which broke the live checkout, and
+  replaced the worktree's index. `git -C <dir>` does not override `GIT_DIR`. `tests/conftest.py` removes the
+  repository variables; any script that runs Git against another repository must do the same.
+
+### 2026-11-29 — A queue entry nothing can serve must not block the queue
+
+- Three test paths left in the live render request list made every background render yield at its first check for
+  about two weeks: the service stayed active, leases ran, and nothing reported a failure. Act only on entries the
+  queue can serve, and treat repeated attempts that save no progress as a fault. `tests/conftest.py` redirects the
+  request and failure lists.

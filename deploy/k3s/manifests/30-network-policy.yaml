@@ -1,0 +1,13 @@
+# A render reads video files an attacker could have shaped and needs no network at all.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: clockwork-upscale-no-network
+  namespace: clockwork-upscale
+spec:
+  endpointSelector:
+    matchLabels: {app: clockwork-upscale}
+  ingressDeny:
+    - fromEntities: [all]
+  egressDeny:
+    - toEntities: [all]

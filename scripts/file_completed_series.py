@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""File completed episodes from the torrent dirs into existing library show folders.
+"""File finished downloads from the torrent dirs into the watch library.
 
-Symlinks finished downloads (live in Transmission or left on disk after Magneto's
-"Remove") into ``shows/<Title (Year)>/Season NN``. Safe to run repeatedly; it never
-creates a new show folder.
+Videos Transmission no longer lists (left on disk after Magneto's "Remove") move into the
+library root for the organizer. Episodes it still lists are symlinked into
+``shows/<Title (Year)>/Season NN``, existing show folders only. Safe to run repeatedly.
 
     python3 scripts/file_completed_series.py
 """
@@ -25,12 +25,22 @@ def _load_app():
 
 
 def main() -> int:
-    result = _load_app().auto_file_completed_series()
+    app = _load_app()
+    result = app.auto_file_completed_downloads()
+    print(f"scanned {', '.join(str(path) for path in app._EXTRA_WATCH_DIRS)}")
+    for name in result["moved"]:
+        print(f"moved {name} into the library")
+    for message in result["skipped"]:
+        if not message.endswith(("already filed", "already present", "no episode number")):
+            print(f"skipped {message}")
     for path in result["linked"]:
         print(f"linked {path}")
     for message in result["errors"]:
         print(f"error: {message}", file=sys.stderr)
-    print(f"filed {len(result['linked'])} file(s); {len(result['skipped'])} skipped")
+    print(
+        f"moved {len(result['moved'])} download(s), linked {len(result['linked'])} file(s); "
+        f"{len(result['skipped'])} skipped"
+    )
     return 1 if result["errors"] else 0
 
 
