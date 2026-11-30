@@ -80,7 +80,7 @@ try:
     from web.library_pages import library_pages
     from web.personal_library import personal_library
     from web.portfolio import site as portfolio_site
-    from web.security import same_origin_host, validate_remote_bind
+    from web.security import same_origin_host, session_secret, validate_remote_bind
     from web.status_helpers import (
         build_cron_status,
         build_repo_next_run_candidate,
@@ -113,7 +113,7 @@ except ModuleNotFoundError:
     from library_pages import library_pages
     from personal_library import personal_library
     from portfolio import site as portfolio_site
-    from security import same_origin_host, validate_remote_bind
+    from security import same_origin_host, session_secret, validate_remote_bind
     from status_helpers import (
         build_cron_status,
         build_repo_next_run_candidate,
@@ -353,7 +353,9 @@ app = Flask(
     template_folder=str(Path(__file__).parent / "templates"),
     static_folder=str(Path(__file__).parent / "static"),
 )
-app.secret_key = os.environ.get("CLOCKWORK_WEB_SECRET") or secrets.token_hex(32)
+app.secret_key, _secret_warning = session_secret(os.environ.get("CLOCKWORK_WEB_SECRET", ""))
+if _secret_warning:
+    print(f"clockwork-web: {_secret_warning}", file=sys.stderr)
 app.register_blueprint(library_pages)
 app.register_blueprint(personal_library)
 app.register_blueprint(tradility_orders.bp)

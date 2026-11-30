@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The web UI refuses a placeholder or short (under 32 characters) `CLOCKWORK_WEB_SECRET` and signs sessions with a random key instead. **Upgrade note:** put a long random value in `~/.config/clockwork/clockwork-web.env` to keep sessions across restarts.
 - The library player's **Fullscreen** button keeps working after autoplay moves to the next episode.
 - The iPad Simulator Safari tests wait longer for Safari to connect, and the step that records the system caption menu (windowed and fullscreen) taps the screen directly and never fails the run.
 - Automatic list lookups have a `jp` store region (Amazon.co.jp, Rakuten, Yahoo! Shopping, Yodobashi; LOHACO for groceries; Japanese JustWatch and Apple Music). `us` stays the default: set `CLOCKWORK_LOOKUP_REGION`, or use **Lookup region** on a list page for one browser.
