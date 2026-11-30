@@ -2992,8 +2992,8 @@ def test_auto_file_completed_series_fills_existing_show_folders_only(tmp_path, m
 
     monkeypatch.setattr(web_app, "_completed_local_torrents", boom)
 
-    first = web_app.auto_file_completed_series()
-    second = web_app.auto_file_completed_series()
+    first = web_app.auto_file_completed_downloads()
+    second = web_app.auto_file_completed_downloads()
 
     target = library / "shows" / "Joe Pickett (2021)" / "Season 02" / episode.name
     assert target.resolve() == episode
@@ -3001,6 +3001,114 @@ def test_auto_file_completed_series_fills_existing_show_folders_only(tmp_path, m
     assert second["linked"] == []
     assert not (library / "shows" / "Brand New Show").exists()
     assert any("magneto status unavailable" in e for e in first["errors"])
+
+
+def _orphan_setup(tmp_path, monkeypatch, torrents):
+    downloads = tmp_path / "downloads"
+    library = tmp_path / "watch"
+    downloads.mkdir()
+    library.mkdir()
+    (library / "shows").mkdir()
+    monkeypatch.setattr(web_app, "WATCH_DIR", library)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [downloads])
+    monkeypatch.setattr(web_app, "_completed_local_torrents", lambda: torrents)
+    monkeypatch.setattr(web_app, "_ORPHAN_SETTLE_SECONDS", 0)
+    return downloads, library
+
+
+def test_removed_movie_download_moves_into_the_library(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+    movie = downloads / "Django Unchained 2012 1080p BluRay.mkv"
+    movie.write_bytes(b"video" * 2000)
+    folder = downloads / "Kill Bill (2003)"
+    folder.mkdir()
+    (folder / "Kill.Bill.2003.mp4").write_bytes(b"video" * 2000)
+
+    first = web_app.auto_file_completed_downloads()
+    second = web_app.auto_file_completed_downloads()
+
+    assert first["moved"] == [movie.name, folder.name]
+    assert (library / movie.name).is_file() and not movie.exists()
+    assert (library / folder.name / "Kill.Bill.2003.mp4").is_file()
+    assert second["moved"] == [] and first["errors"] == []
+
+
+def test_orphan_mover_leaves_unsafe_downloads_alone(tmp_path, monkeypatch):
+    seeding = "Still.Seeding.2001.mkv"
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [{"name": seeding}])
+    (downloads / seeding).write_bytes(b"video" * 2000)
+    partial = downloads / "Partial.2002"
+    partial.mkdir()
+    (partial / "Partial.2002.mkv").write_bytes(b"video" * 2000)
+    (partial / "Extra.mkv.part").write_bytes(b"x")
+    sparse = downloads / "Sparse.2003.mkv"
+    with sparse.open("wb") as handle:
+        handle.truncate(8 * 1024 * 1024)
+    (downloads / "Taken.2004.mkv").write_bytes(b"video" * 2000)
+    (library / "Taken.2004.mkv").write_bytes(b"other")
+    linked = downloads / "Linked.Show.S01E01.mkv"
+    linked.write_bytes(b"video" * 2000)
+    (library / "shows" / "episode.mkv").symlink_to(linked)
+    (downloads / "notes.txt").write_text("not a video")
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["moved"] == []
+    assert sorted(result["skipped"])[:4] == [
+        "Linked.Show.S01E01.mkv: the library already links to it",
+        "Partial.2002: in progress",
+        "Sparse.2003.mkv: has unwritten gaps",
+        "Taken.2004.mkv: the library root already has this name",
+    ]
+    assert (downloads / seeding).exists() and (downloads / "notes.txt").exists()
+    assert (library / "Taken.2004.mkv").read_bytes() == b"other"
+
+
+def test_orphan_mover_waits_for_a_file_to_settle(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(web_app, "_ORPHAN_SETTLE_SECONDS", 600)
+    movie = downloads / "Fresh.2005.mkv"
+    movie.write_bytes(b"video" * 2000)
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["skipped"] == ["Fresh.2005.mkv: changed too recently"]
+    assert movie.exists() and not (library / movie.name).exists()
+
+
+def test_orphan_mover_does_nothing_without_torrent_status(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+
+    def boom():
+        raise RuntimeError("magneto down")
+
+    monkeypatch.setattr(web_app, "_completed_local_torrents", boom)
+    movie = downloads / "Unknown.2006.mkv"
+    movie.write_bytes(b"video" * 2000)
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["moved"] == [] and movie.exists()
+
+
+def test_orphan_mover_skips_bad_dirs_and_reports_a_failed_move(tmp_path, monkeypatch):
+    downloads, library = _orphan_setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [library, tmp_path / "missing", downloads])
+    (library / "Already.Here.2007.mkv").write_bytes(b"video" * 2000)
+    movie = downloads / "Stuck.2008.mkv"
+    movie.write_bytes(b"video" * 2000)
+
+    def refuse(source, destination):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(web_app.os, "rename", refuse)
+
+    result = web_app.auto_file_completed_downloads()
+
+    assert result["moved"] == [] and movie.exists()
+    assert "Stuck.2008.mkv: Permission denied" in result["errors"]
+    assert any("missing" in error for error in result["errors"])
+    assert not any("Already.Here" in message for message in result["skipped"])
 
 
 def test_show_folder_title_splits_year():

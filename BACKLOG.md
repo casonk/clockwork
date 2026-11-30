@@ -10,6 +10,12 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [manual:2026-11-30] **Keep episode links from dying when Magneto moves their source** —
+  an episode linked into a show folder while its torrent is still in the torrent folder breaks
+  when Magneto then moves that torrent into the library. 78 such dead links were removed by hand
+  on 2026-11-30 (each episode also had a real copy). Do not link from a download Magneto is
+  about to move, or repair or remove dead links during the library sync.
+
 - [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
 
 - [ ] [codecov:2026-11-20] **Raise patch coverage on PR #234: 57.1429% patched, 3 changed lines have no test coverage.** Files: web/app.py (2 missing, 0%), web/status_helpers.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:234, https://github.com/casonk/clockwork/pull/234#issuecomment-7048929628)
@@ -17,11 +23,6 @@ Mark items `[x]` when complete and move them to Done.
 - [ ] [codecov:2026-11-19] **Raise patch coverage on PR #226: 90.1409% patched, 7 changed lines have no test coverage.** Files: web/app.py (5 missing, 90.9%), web/library_pages.py (2 missing, 75%). Add tests for the uncovered lines. (codecov-pr:226, https://github.com/casonk/clockwork/pull/226#issuecomment-7014507269)
 - [ ] [codecov:2026-11-19] **Raise patch coverage on PR #227: 96% patched, 2 changed lines have no test coverage.** Files: web/youtube_api.py (2 missing, 94.87%). Add tests for the uncovered lines. (codecov-pr:227, https://github.com/casonk/clockwork/pull/227#issuecomment-7014552715)
 - [ ] [codecov:2026-11-17] **Raise patch coverage on PR #218: 71.8391% patched, 49 changed lines have no test coverage.** Files: web/upscale.py (48 missing, 70.55%), web/library_pages.py (1 missing, 90.9%). Add tests for the uncovered lines. (codecov-pr:218, https://github.com/casonk/clockwork/pull/218#issuecomment-6931729597)
-- [ ] [manual:2026-11-16] **Enable the series-filing job and torrent-dir access** — the login user
-  is not in the `snowbridge` group, so `/srv/snowbridge/share/torrents` (mode 2770) is unreadable
-  and disk-based filing reports "Permission denied". Add the user to `snowbridge`, restart
-  clockwork-web, then install `examples/clockwork/series-filing.local.toml` (user scope).
-
 - [ ] [manual:2026-11-11] **Apple Music playlist sync** — Apple Music is link-only today. A
   `MusicKit` adapter in `web/providers.py` (`accounts`/`playlists`/`entries` and
   `create_playlist`/`add` against `api.music.apple.com/v1/me/library`, then `BROWSE`/`WRITE` in
@@ -81,6 +82,10 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-16] **Enable the series-filing job and torrent-dir access** — done
+  2026-11-30: the job was scanning the unused default folder; its local manifest now sets
+  `CLOCKWORK_TORRENT_DIRS` to Magneto's download folder, which needs no extra group.
 
 - [x] [manual:2026-11-29] **Switch the AI upscaler to K3s on this machine.** Switched 2026-11-29. A render completed in a pod, and a pause lease, playback (simulated signal) and the stop command each ended a running render pod; `nvidia-smi` showed the pod's process under the venv path the ECU consumer matches.
 
