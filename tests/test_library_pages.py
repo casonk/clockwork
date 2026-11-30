@@ -335,9 +335,17 @@ def test_play_page_fullscreens_the_stage_so_next_controls_stay_reachable(client,
     html = client.get(
         "/library/play/shows/Breaking Bad (2008)/Season 01/Breaking_Bad_S01E01_1080p.mkv"
     ).get_data(as_text=True)
-    stage = html.split('id="stage"', 1)[1].split("</div>\n", 1)[0]
+    stage = html.split('id="stage"', 1)[1].split('id="stream-status"', 1)[0]
     assert 'id="player"' in stage and 'id="autoplay"' in stage and 'id="fullscreen"' in stage
     assert 'controlslist="nofullscreen"' in html and "stage.requestFullscreen" in html
+
+
+def test_play_page_keeps_a_subtitle_menu_inside_the_fullscreen_stage(client, probed):
+    html = client.get(
+        "/library/play/shows/Breaking Bad (2008)/Season 01/Breaking_Bad_S01E01_1080p.mkv"
+    ).get_data(as_text=True)
+    stage = html.split('id="stage"', 1)[1].split('id="stream-status"', 1)[0]
+    assert 'id="captions"' in stage and 'id="captions-list"' in stage
 
 
 def test_stream_routes_serve_playlist_segments_and_subtitles(client, probed, tmp_path, monkeypatch):
