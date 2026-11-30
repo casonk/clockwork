@@ -29,6 +29,8 @@ class LookupDomain:
     name: str
     domain: str
     search_url: str
+    # Parsed results must also start with this path, for sites that put the country there.
+    path_prefix: str = ""
 
 
 _DOMAINS: dict[str, tuple[LookupDomain, ...]] = {
@@ -64,9 +66,68 @@ _DOMAINS: dict[str, tuple[LookupDomain, ...]] = {
     ),
 }
 
+_AMAZON_JP = "https://www.amazon.co.jp/s?k={query}"
+_RAKUTEN = LookupDomain(
+    "Rakuten", "rakuten.co.jp", "https://search.rakuten.co.jp/search/mall/{path_query}/"
+)
+
+_JP_DOMAINS: dict[str, tuple[LookupDomain, ...]] = {
+    "shopping": (
+        LookupDomain("Amazon.co.jp", "amazon.co.jp", _AMAZON_JP),
+        _RAKUTEN,
+        LookupDomain(
+            "Yahoo! Shopping",
+            "shopping.yahoo.co.jp",
+            "https://shopping.yahoo.co.jp/search?p={query}",
+        ),
+        LookupDomain("Yodobashi", "yodobashi.com", "https://www.yodobashi.com/?word={query}"),
+    ),
+    "groceries": (
+        LookupDomain("Amazon.co.jp", "amazon.co.jp", _AMAZON_JP + "&i=food-beverage"),
+        LookupDomain("LOHACO", "lohaco.yahoo.co.jp", "https://lohaco.yahoo.co.jp/search?p={query}"),
+        _RAKUTEN,
+    ),
+    "movies": (
+        _DOMAINS["movies"][0],
+        _DOMAINS["movies"][1],
+        LookupDomain(
+            "JustWatch",
+            "justwatch.com",
+            "https://www.justwatch.com/jp/%E6%A4%9C%E7%B4%A2?q={query}",
+            path_prefix="/jp/",
+        ),
+    ),
+    "music": (
+        _DOMAINS["music"][0],
+        LookupDomain(
+            "Apple Music",
+            "music.apple.com",
+            "https://music.apple.com/jp/search?term={query}",
+            path_prefix="/jp/",
+        ),
+        *_DOMAINS["music"][2:],
+    ),
+}
+
+DEFAULT_REGION = "us"
+_REGIONS: dict[str, dict[str, tuple[LookupDomain, ...]]] = {"us": _DOMAINS, "jp": _JP_DOMAINS}
+# DuckDuckGo's result locale; the US request is left as it was.
+_SEARCH_LOCALES = {"jp": "jp-jp"}
+
 
 def supported_kinds() -> tuple[str, ...]:
     return tuple(_DOMAINS)
+
+
+def supported_regions() -> tuple[str, ...]:
+    return tuple(_REGIONS)
+
+
+def normalize_region(region: str | None, default: str = DEFAULT_REGION) -> str:
+    code = (region or "").strip().casefold() or default
+    if code not in _REGIONS:
+        raise ValueError(f"Unsupported lookup region: {code}")
+    return code
 
 
 def _host_matches(hostname: str, domain: str) -> bool:
@@ -80,7 +141,9 @@ def _source_for_url(url: str, domains: tuple[LookupDomain, ...]) -> str | None:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return None
     for domain in domains:
-        if _host_matches(parsed.hostname, domain.domain):
+        if _host_matches(parsed.hostname, domain.domain) and parsed.path.startswith(
+            domain.path_prefix
+        ):
             return domain.name
     return None
 
@@ -146,13 +209,18 @@ class DuckDuckGoLookupAdapter:
         self._last_request = 0.0
         self._paused_until = 0.0
 
-    def lookup(self, kind: str, query: str, limit: int = 4) -> list[LookupCandidate]:
-        domains = _DOMAINS[kind]
+    def lookup(
+        self, kind: str, query: str, limit: int = 4, region: str = DEFAULT_REGION
+    ) -> list[LookupCandidate]:
+        domains = _REGIONS[region][kind]
         site_scope = " OR ".join(f"site:{domain.domain}" for domain in domains)
         request_query = f"{query} ({site_scope})"
+        form = {"q": request_query}
+        if region in _SEARCH_LOCALES:
+            form["kl"] = _SEARCH_LOCALES[region]
         request = urllib.request.Request(
             self.endpoint,
-            data=urllib.parse.urlencode({"q": request_query}).encode(),
+            data=urllib.parse.urlencode(form).encode(),
             headers={
                 "User-Agent": "Mozilla/5.0 (compatible; Clockwork list lookup)",
                 "Accept": "text/html",
@@ -199,7 +267,9 @@ class DuckDuckGoLookupAdapter:
 class ProviderSearchLinkAdapter:
     """Stable provider searches used alongside or in place of parsed results."""
 
-    def lookup(self, kind: str, query: str, limit: int = 3) -> list[LookupCandidate]:
+    def lookup(
+        self, kind: str, query: str, limit: int = 3, region: str = DEFAULT_REGION
+    ) -> list[LookupCandidate]:
         encoded = urllib.parse.quote_plus(query)
         path_encoded = urllib.parse.quote(query, safe="")
         return [
@@ -209,7 +279,7 @@ class ProviderSearchLinkAdapter:
                 source=domain.name,
                 kind="search",
             )
-            for domain in _DOMAINS[kind][:limit]
+            for domain in _REGIONS[region][kind][:limit]
         ]
 
 
@@ -223,21 +293,26 @@ class AutomaticListLookup:
         cache_seconds: float = 21_600,
         web_adapter: DuckDuckGoLookupAdapter | None = None,
         link_adapter: ProviderSearchLinkAdapter | None = None,
+        region: str = DEFAULT_REGION,
     ) -> None:
+        self.region = normalize_region(region)
         self.network_enabled = network_enabled
         self.cache_seconds = cache_seconds
         self.web_adapter = web_adapter or DuckDuckGoLookupAdapter()
         self.link_adapter = link_adapter or ProviderSearchLinkAdapter()
-        self._cache: dict[tuple[str, str], tuple[float, list[dict[str, str]], str | None]] = {}
+        self._cache: dict[tuple[str, str, str], tuple[float, list[dict[str, str]], str | None]] = {}
         self._lock = threading.Lock()
 
-    def lookup(self, kind: str, query: str) -> tuple[list[dict[str, str]], str | None, bool]:
+    def lookup(
+        self, kind: str, query: str, region: str | None = None
+    ) -> tuple[list[dict[str, str]], str | None, bool]:
+        region = normalize_region(region, self.region)
         if kind not in _DOMAINS:
             raise ValueError(f"Unsupported lookup kind: {kind}")
         normalized = " ".join(query.split())
         if not normalized:
             raise ValueError("A lookup query is required")
-        key = (kind, normalized.casefold())
+        key = (region, kind, normalized.casefold())
         now = time.monotonic()
         with self._lock:
             cached = self._cache.get(key)
@@ -251,10 +326,10 @@ class AutomaticListLookup:
         candidates: list[LookupCandidate] = []
         if self.network_enabled:
             try:
-                candidates = self.web_adapter.lookup(kind, normalized)
+                candidates = self.web_adapter.lookup(kind, normalized, region=region)
             except Exception as exc:  # Provider failure must not remove stable searches.
                 error = str(exc)
-        candidates.extend(self.link_adapter.lookup(kind, normalized))
+        candidates.extend(self.link_adapter.lookup(kind, normalized, region=region))
         payload = [candidate.as_dict() for candidate in candidates]
         with self._lock:
             self._cache[key] = (now, payload, error)

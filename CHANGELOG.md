@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Automatic list lookups have a `jp` store region (Amazon.co.jp, Rakuten, Yahoo! Shopping, Yodobashi; LOHACO for groceries; Japanese JustWatch and Apple Music). `us` stays the default: set `CLOCKWORK_LOOKUP_REGION`, or use **Lookup region** on a list page for one browser.
 - The library sync removes dead episode links, left behind when Magneto or the organizer moves a linked download, so the episode can be filed again.
 - A finished movie removed from Transmission before Magneto moved it no longer stays out of the library. The `clockwork-series-filing` job now moves videos Transmission no longer lists from the torrent folder into the library root, and its manifest names that folder (without it the job scanned the unused default and always reported nothing to do).
 - The library player has a **Subtitles** menu beside Fullscreen. Safari misplaces its own caption menu in that fullscreen view, leaving it unclickable.

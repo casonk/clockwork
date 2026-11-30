@@ -563,8 +563,10 @@ def test_get_shopping_shows_items(client):
 
 def test_list_lookup_endpoint_returns_adapter_candidates(client, monkeypatch):
     class Lookups:
-        def lookup(self, kind, query):
-            assert (kind, query) == ("shopping", "Desk lamp")
+        region = "us"
+
+        def lookup(self, kind, query, region):
+            assert (kind, query, region) == ("shopping", "Desk lamp", "us")
             return (
                 [
                     {
@@ -586,6 +588,8 @@ def test_list_lookup_endpoint_returns_adapter_candidates(client, monkeypatch):
         "ok": True,
         "kind": "shopping",
         "query": "Desk lamp",
+        "region": "us",
+        "default_region": "us",
         "candidates": [
             {
                 "title": "A useful lamp",
@@ -603,6 +607,17 @@ def test_list_lookup_endpoint_rejects_invalid_requests(client):
     assert client.get("/api/list-lookup/unknown?q=thing").status_code == 400
     assert client.get("/api/list-lookup/shopping").status_code == 400
     assert client.get(f"/api/list-lookup/shopping?q={'x' * 201}").status_code == 400
+    assert client.get("/api/list-lookup/shopping?q=thing&region=mars").status_code == 400
+
+
+def test_list_lookup_endpoint_accepts_a_region(client, monkeypatch):
+    lookups = web_app.list_lookup.AutomaticListLookup(network_enabled=False)
+    monkeypatch.setattr(web_app, "_LIST_LOOKUPS", lookups)
+
+    payload = client.get("/api/list-lookup/shopping?q=lamp&region=jp").get_json()
+
+    assert (payload["region"], payload["default_region"]) == ("jp", "us")
+    assert payload["candidates"][0]["source"] == "Amazon.co.jp"
 
 
 def test_shopping_category_views_group_by_type(sample_shopping_data):

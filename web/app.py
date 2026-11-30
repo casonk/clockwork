@@ -183,7 +183,19 @@ TRADILITY_WEB_URL = os.environ.get("CLOCKWORK_TRADILITY_WEB_URL", "").strip()
 _OLLAMA_BASE = os.environ.get("CREW_CHIEF_URL", "http://localhost:11434")
 _OLLAMA_MODEL = os.environ.get("CLOCKWORK_GROCERY_MODEL", "qwen2.5-coder:7b")
 _SUGGEST_MODEL = os.environ.get("CLOCKWORK_SUGGEST_MODEL", _OLLAMA_MODEL)
+
+
+def _default_lookup_region() -> str:
+    """The configured store region; a typo falls back to the default, not a dead web UI."""
+    try:
+        return list_lookup.normalize_region(os.environ.get("CLOCKWORK_LOOKUP_REGION"))
+    except ValueError as exc:
+        print(f"clockwork: {exc}; using {list_lookup.DEFAULT_REGION}", file=sys.stderr)
+        return list_lookup.DEFAULT_REGION
+
+
 _LIST_LOOKUPS = list_lookup.AutomaticListLookup(
+    region=_default_lookup_region(),
     network_enabled=os.environ.get("CLOCKWORK_LIST_LOOKUP_NETWORK", "1") != "0",
     cache_seconds=max(60, int(os.environ.get("CLOCKWORK_LIST_LOOKUP_CACHE_SECONDS", "21600"))),
 )
@@ -4624,7 +4636,8 @@ def api_list_lookup(kind: str):
     if len(query) > 200:
         return jsonify({"ok": False, "error": "Lookup query is too long."}), 400
     try:
-        candidates, error, cached = _LIST_LOOKUPS.lookup(kind, query)
+        region = list_lookup.normalize_region(request.args.get("region"), _LIST_LOOKUPS.region)
+        candidates, error, cached = _LIST_LOOKUPS.lookup(kind, query, region)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     return jsonify(
@@ -4632,6 +4645,8 @@ def api_list_lookup(kind: str):
             "ok": True,
             "kind": kind,
             "query": query,
+            "region": region,
+            "default_region": _LIST_LOOKUPS.region,
             "candidates": candidates,
             "cached": cached,
             "error": error,
