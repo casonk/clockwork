@@ -14,6 +14,12 @@
   .stage:fullscreen .player { max-height:none; flex:1; min-height:0; border-radius:0; }
   .stage:fullscreen .nav-row { margin:0; padding:8px 12px; }
   .stage:fullscreen #stream-status { margin:0 12px 8px; }
+  .captions { position:relative; }
+  .captions-list { position:absolute; right:0; bottom:calc(100% + 6px); z-index:20; display:flex; flex-direction:column; gap:4px;
+    width:max-content; min-width:160px; max-width:min(320px, 80vw); max-height:50vh; overflow-y:auto; padding:6px;
+    background:var(--surface); border:1px solid var(--border); border-radius:8px; }
+  .captions-list[hidden] { display:none; }
+  .captions-list .btn { flex:none; text-align:left; }
   .versions td { padding:6px 8px; vertical-align:middle; }
   .versions form { display:inline; }
 </style>
@@ -40,6 +46,13 @@
 <div class="nav-row">
   {% if previous %}<a class="btn" href="{{ url_for('library_pages.play_page', rel=previous.rel) }}" title="{{ previous.name }} (Shift+P)">⏮ {{ previous.label }}</a>{% endif %}
   <span class="spacer"></span>
+  {# Safari misplaces the native caption menu when the stage is fullscreen; this one is page content. #}
+  {% if tracks or embedded %}
+  <div class="captions">
+    <button class="btn" type="button" id="captions" aria-haspopup="menu" aria-expanded="false" aria-controls="captions-list" title="Choose subtitles (works in fullscreen)">💬 Subtitles</button>
+    <div class="captions-list" id="captions-list" role="menu" hidden></div>
+  </div>
+  {% endif %}
   <button class="btn" type="button" id="fullscreen" title="Fullscreen with next and autoplay controls (double-click the video)">⛶ Fullscreen</button>
   {% if following %}
   <button class="btn" type="button" id="autoplay" aria-pressed="true" title="Play the next one when this ends">⏵ Autoplay: on</button>
@@ -309,6 +322,65 @@
     });
   }
 
+  // The <track> elements are the source of truth: go() swaps them with the nav row, and the
+  // native controls read the same modes, so both menus stay in step.
+  function subtitleTracks() {
+    return Array.from(video.querySelectorAll("track"), function (element) { return element.track; });
+  }
+
+  function markCaptions() {
+    const button = document.getElementById("captions");
+    if (!button) return;
+    const on = subtitleTracks().some(function (track) { return track.mode === "showing"; });
+    button.className = on ? "btn primary" : "btn";
+  }
+
+  function closeCaptions() {
+    const list = document.getElementById("captions-list");
+    if (!list || list.hidden) return false;
+    list.hidden = true;
+    document.getElementById("captions").setAttribute("aria-expanded", "false");
+    return true;
+  }
+
+  function openCaptions() {
+    const list = document.getElementById("captions-list");
+    const tracks = subtitleTracks();
+    const showing = tracks.find(function (track) { return track.mode === "showing"; });
+    list.replaceChildren(...[null].concat(tracks).map(function (track) {
+      const item = document.createElement("button");
+      const chosen = track ? track === showing : !showing;
+      item.type = "button";
+      item.className = chosen ? "btn primary" : "btn";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", chosen ? "true" : "false");
+      item.textContent = (chosen ? "✓ " : "") + (track ? track.label : "Off");
+      item.addEventListener("click", function () {
+        subtitleTracks().forEach(function (other) { other.mode = other === track ? "showing" : "disabled"; });
+        closeCaptions();
+        markCaptions();
+        document.getElementById("captions").focus();
+      });
+      return item;
+    }));
+    list.hidden = false;
+    document.getElementById("captions").setAttribute("aria-expanded", "true");
+  }
+
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest) return;
+    if (event.target.closest("#captions")) {
+      if (!closeCaptions()) openCaptions();
+    } else if (!event.target.closest("#captions-list")) {
+      closeCaptions();
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") closeCaptions();
+  });
+  video.textTracks.addEventListener("change", markCaptions);
+  markCaptions();
+
   function replaceChildren(target, source) {
     target.replaceChildren(...Array.from(source.childNodes, function (node) {
       return node.cloneNode(true);
@@ -356,6 +428,7 @@
       const nextNavRow = nextPage.querySelector(".nav-row");
       if (navRow && nextNavRow) replaceChildren(navRow, nextNavRow);
       restoreAutoplay();
+      markCaptions();
 
       window.history.pushState({ autoplay: true }, "", nextUrl);
       watchSent = false;

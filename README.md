@@ -269,6 +269,8 @@ Library pages (`web/library_pages.py`):
   sources) and every lower step of 1440p, 1080p (8 Mb/s), 720p (4 Mb/s),
   480p (1.5 Mb/s) and 360p (0.8 Mb/s). Switching continues from the same moment, stops the
   previous quality's transcoder, and is remembered per browser.
+  A Subtitles menu beside Fullscreen picks a track or Off. It is part of the page,
+  so it stays usable in fullscreen, where Safari misplaces its own caption menu.
 - The ECU (`ecu`) observes the active HLS `ffmpeg` process as GPU activity. Set a
   matching `[[activities]]` entry in its local config with `process = "ffmpeg"`,
   `priority = "live"`, and `preempt = true`. Lower-priority ECU leases then
