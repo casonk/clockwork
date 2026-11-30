@@ -1473,6 +1473,17 @@ def plan_library(
                 EntryPlan(entry, parsed.kind, parsed.title, parsed.year, skipped="still seeding")
             )
             continue
+        if tracked is None and tracked_error:
+            plans.append(
+                EntryPlan(
+                    entry,
+                    parsed.kind,
+                    parsed.title,
+                    parsed.year,
+                    skipped=f"torrent status unavailable ({tracked_error})",
+                )
+            )
+            continue
         if tracked is None and _owned_by_transmission(entry):
             plans.append(
                 EntryPlan(
@@ -1632,12 +1643,22 @@ def apply_plans(plans: Iterable[EntryPlan], journal: Path = RENAME_JOURNAL) -> t
             for move in plan.moves:
                 if move.src == move.dst or not os.path.lexists(move.src):
                     continue
-                if os.path.lexists(move.dst):
+                # A completed show may already be exposed through a
+                # seeding-safe symlink.  Once Transmission forgets the
+                # torrent, replace only that exact link with its source so the
+                # root pack can be consolidated without duplication.
+                replace_link = os.path.lexists(move.dst) and (
+                    move.dst.is_symlink() and move.dst.resolve() == move.src.resolve()
+                )
+                if os.path.lexists(move.dst) and not replace_link:
                     print(f"exists, not overwriting: {move.dst}", file=sys.stderr)
                     continue
                 try:
                     move.dst.parent.mkdir(parents=True, exist_ok=True)
-                    os.rename(move.src, move.dst)
+                    if replace_link:
+                        os.replace(move.src, move.dst)
+                    else:
+                        os.rename(move.src, move.dst)
                 except OSError as exc:
                     print(f"rename failed, left in place: {move.src}: {exc}", file=sys.stderr)
                     continue
@@ -1659,7 +1680,9 @@ def apply_plans(plans: Iterable[EntryPlan], journal: Path = RENAME_JOURNAL) -> t
 
 
 def _seeding_skip(reason: str | None) -> bool:
-    return reason == "still seeding" or (reason or "").startswith("may still be seeding")
+    return reason == "still seeding" or (reason or "").startswith(
+        ("may still be seeding", "torrent status unavailable")
+    )
 
 
 def _link_episode(video: Path, season_dir: Path, *, apply: bool) -> bool:

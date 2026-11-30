@@ -239,6 +239,24 @@ def test_organize_skips_seeding_and_multi_part(tmp_path):
     assert ml.link_seeding_shows(plans.values(), root) == 0
 
 
+def test_organize_fails_closed_when_torrent_status_is_unavailable(tmp_path):
+    root = tmp_path / "watch"
+    movie = _touch(root / "Gran Torino (2008) [1080p]" / "Gran.Torino.mp4")
+
+    plans = ml.plan_library(
+        root,
+        prober=_prober,
+        tracked=None,
+        tracked_error="magneto unreachable: refused",
+    )
+
+    assert len(plans) == 1
+    assert plans[0].entry == movie.parent
+    assert plans[0].skipped == ("torrent status unavailable (magneto unreachable: refused)")
+    _batch, done = ml.apply_plans(plans, tmp_path / "j.jsonl")
+    assert done == 0 and movie.exists()
+
+
 def test_seeding_show_links_episodes_without_moving_the_pack(tmp_path):
     root = tmp_path / "watch"
     pack = root / "Joe.Pickett.S01.1080p.BluRay.x265"
@@ -291,6 +309,26 @@ def test_seeding_show_links_episodes_without_moving_the_pack(tmp_path):
         (str(show / episode.name),),
     ).fetchone()
     assert (row["season"], row["episode"]) == (1, 1)
+
+
+def test_completed_show_replaces_its_exact_seeding_links_and_prunes_source(tmp_path):
+    root = tmp_path / "watch"
+    pack = root / "Joe.Pickett.S01.1080p"
+    episode = _touch(pack / "Joe_Pickett_S01E01_1080p.mkv")
+    inode = episode.stat().st_ino
+
+    seeding = ml.plan_library(root, prober=_prober, tracked={pack.name})
+    assert ml.link_seeding_shows(seeding, root) == 1
+    linked = root / "shows" / "Joe Pickett" / "Season 01" / episode.name
+    assert linked.is_symlink() and linked.resolve() == episode
+
+    completed = ml.plan_library(root, prober=_prober, tracked=set())
+    _batch, done = ml.apply_plans(completed, tmp_path / "j.jsonl")
+
+    assert done == 1
+    assert linked.exists() and not linked.is_symlink()
+    assert linked.stat().st_ino == inode
+    assert not pack.exists()
 
 
 def test_organize_splits_movie_collections_into_one_folder_per_title(tmp_path):

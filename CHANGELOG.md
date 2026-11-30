@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Wanted Shopping items, needed Groceries, unwatched movies and unlistened music now look online automatically as their rows approach the viewport. A paced, cached web-search adapter keeps only approved provider domains, and stable provider searches remain available when result parsing is blocked. Lookups are read-only and never mark, link or rewrite a list item.
 - The AI upscaler ignores a render request that nothing would render (a deleted or finished video, a stray path). Such an entry at the front of the list made every background render give up at its first check. Tests no longer write to the checkout's request and failure lists.
 - `deploy/k3s/enable-gpu-runtime.sh` turns on package signature checks for NVIDIA's repository, whose own file leaves them off, and trusts its key only by fingerprint. `--repo-only` fixes an existing install.
 - The AI upscaler can run each render in a K3s GPU pod: `deploy/deploy.sh --mode k3s up` after a one-time root step for the NVIDIA runtime (`docs/deployment.md`). The queue, ECU lease, pause files and web start/stop stay on the host service. The pod has no network, a read-only library apart from `.upscaled/`, and is switched in only after a test render in a pod passes.

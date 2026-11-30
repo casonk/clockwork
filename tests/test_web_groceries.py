@@ -642,6 +642,9 @@ def test_get_groceries_shows_items(client):
     assert b'<details class="category"' in resp.data
     assert b'<details class="subcategory" data-type="Uncategorized"' in resp.data
     assert b"list-groups.js" in resp.data
+    assert b'data-lookup-kind="groceries"' in resp.data
+    assert b'data-lookup-query="Eggs"' in resp.data
+    assert b"list-lookups.js" in resp.data
 
 
 def test_get_groceries_offers_needed_only_filter(client):

@@ -265,6 +265,11 @@
     }
     .item:hover .delete-btn { opacity: 1; }
     .delete-btn:hover { color: var(--red); border-color: var(--red-dim); background: var(--red-dim); }
+    .item[data-auto-lookup] { flex-wrap: wrap; }
+    .lookup-results { width: 100%; padding: 0 0 5px 34px; display: flex; flex-wrap: wrap; gap: 5px 9px; color: var(--muted); font-size: 11px; }
+    .lookup-candidate { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+    .lookup-candidate:hover { text-decoration: underline; }
+    .lookup-search { color: var(--muted); }
     .organize-btn { flex-shrink: 0; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
     .organize-btn:hover { color: var(--accent); border-color: var(--accent); }
     #organize-dialog { width: min(420px, calc(100vw - 28px)); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); padding: 18px; margin: auto; }
@@ -749,7 +754,7 @@
       </summary>
       <div class="items">
       {% for item in group['items'] %}
-      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-favorite="{{ 'true' if item.favorite else 'false' }}" data-needed="{{ 'false' if item.stocked else 'true' }}">
+      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-favorite="{{ 'true' if item.favorite else 'false' }}" data-needed="{{ 'false' if item.stocked else 'true' }}" data-auto-lookup data-lookup-kind="groceries" data-lookup-query="{{ item.name }}">
         <form class="check-form" method="post" action="/groceries/toggle-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
@@ -786,6 +791,7 @@
           <input type="hidden" name="item"     value="{{ item.name }}">
           <button type="submit" class="delete-btn" title="Remove item">×</button>
         </form>
+        {% if not item.stocked %}<div class="lookup-results" data-lookup-results aria-live="polite">Waiting to look online…</div>{% endif %}
       </div>
       {% endfor %}
       </div>
@@ -856,6 +862,7 @@
   </form>
 </dialog>
 <script src="{{ url_for('static', filename='list-groups.js') }}" defer></script>
+<script src="{{ url_for('static', filename='list-lookups.js') }}" defer></script>
 
 </body>
 </html>

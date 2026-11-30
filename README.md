@@ -421,6 +421,22 @@ interface, so a new service is one subclass plus its item fields in `_simple_lis
 A link-only provider needs no credentials: its 🍎 link and "Link <service>" form appear on the
 item automatically, and it is saved through `POST /<page>/link-provider/<provider id>`.
 
+### Automatic list lookups
+
+Wanted items on **Shopping**, needed items on **Groceries**, unwatched items on **To Watch** and
+unlistened items on **To Listen** look online automatically when their rows approach the viewport.
+`web/list_lookup.py` owns the shared adapter contract and combines one paced, domain-filtered
+DuckDuckGo HTML request with stable provider search links. Shopping searches Amazon, Walmart,
+Target, eBay and Best Buy; Groceries searches Walmart, Kroger, Instacart and Target; movies search
+TMDB, IMDb and JustWatch; music searches Spotify, Apple Music, Bandcamp and YouTube.
+
+Results are cached in memory for six hours, only `http` and `https` results on the configured
+provider domains are returned, and no candidate changes the list. Two browser requests run at a
+time and rows outside the viewport wait until they are near it. The item title and optional year
+are sent to DuckDuckGo; no list status, category, receipt data or account credential is sent. Set
+`CLOCKWORK_LIST_LOOKUP_NETWORK=0` to disable parsed web results while retaining direct provider
+searches, or change `CLOCKWORK_LIST_LOOKUP_CACHE_SECONDS` to adjust the cache lifetime.
+
 ### Spotify (To Listen)
 
 To Listen can link items to Spotify and keep a private **To Listen** playlist in sync.

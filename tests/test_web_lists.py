@@ -1257,6 +1257,10 @@ def test_to_watch_renders_torrent_and_library_controls(client, list_files):
     assert 'data-year="2004" data-category="Movies"' in html
     assert "checkLibrary(libBtn, false)" in html
     assert "link.href = available.url" in html
+    assert 'data-lookup-kind="movies"' in html
+    assert 'data-lookup-query="Napoleon Dynamite 2004"' in html
+    assert html.count("list-lookups.js") == 1
+    assert html.count("Waiting to look online…") == 1
 
 
 def test_to_watch_page_renders_suggestions_as_unverified_hints(client, list_files):
@@ -1436,6 +1440,31 @@ def test_read_and_listen_render_library_controls(client, page):
     assert "/api/media/" in html
 
 
+def test_to_listen_renders_automatic_music_lookup(client, list_files):
+    list_files["LISTEN_LIST_FILE"].write_text(
+        json.dumps(
+            {
+                "categories": [
+                    {
+                        "name": "Albums",
+                        "items": [
+                            {"title": "Kind of Blue", "year": 1959, "watched": False},
+                            {"title": "Blue Train", "watched": True},
+                        ],
+                    }
+                ]
+            }
+        )
+    )
+
+    html = client.get("/to-listen").get_data(as_text=True)
+
+    assert 'data-lookup-kind="music"' in html
+    assert 'data-lookup-query="Kind of Blue 1959"' in html
+    assert html.count("list-lookups.js") == 1
+    assert html.count("Waiting to look online…") == 1
+
+
 def test_watch_check_finds_titles_filed_under_movies(client, tmp_path, monkeypatch):
     (tmp_path / "movies" / "Napoleon Dynamite (2004)").mkdir(parents=True)
     (tmp_path / "shows").mkdir()
@@ -1511,6 +1540,59 @@ def test_watch_check_matches_titles_regardless_of_word_spacing(client, tmp_path,
     assert matches["Hotrod"]["match"] == "Hot Rod (2007)"
     assert matches["House of dragons"]["match"] == "House of the Dragon (2022)"
     assert matches["Space"]["found"] is False
+
+
+def test_watch_check_matches_joined_words_and_release_conjunctions(client, tmp_path, monkeypatch):
+    anchorman = tmp_path / "Anchorman.The.Legend.of.Ron.Burgundy.2004.1080p.mkv"
+    anchorman.write_bytes(b"movie")
+    ed_edd = tmp_path / "ED, EDD n EDDY (1999-2009) - Complete ANIMATED TV Series, S01-S06 - 1080p"
+    ed_edd.mkdir()
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+
+    resp = client.post(
+        "/api/watch-check",
+        json={
+            "titles": [
+                {"title": "anchor man", "category": "Movies"},
+                {"title": "ed edd and eddy", "category": "TV Shows"},
+            ]
+        },
+        headers={"X-CSRF-Token": _csrf(client, "/api/watch")},
+    )
+
+    matches = resp.get_json()["matches"]
+    assert matches["anchor man"]["found"] is True
+    assert matches["anchor man"]["match"] == anchorman.name
+    assert matches["ed edd and eddy"]["found"] is True
+    assert matches["ed edd and eddy"]["match"] == ed_edd.name
+
+
+def test_watch_check_uses_saved_release_title_for_alternate_spelling(client, tmp_path, monkeypatch):
+    movie = tmp_path / "movies" / "War" / "Inglourious Basterds (2009)"
+    movie.mkdir(parents=True)
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+
+    response = client.post(
+        "/api/watch-check",
+        json={
+            "titles": [
+                {
+                    "title": "inglorious bastards",
+                    "release_title": "Inglourious Basterds",
+                    "category": "Movies",
+                }
+            ]
+        },
+        headers={"X-CSRF-Token": _csrf(client, "/api/watch")},
+    )
+
+    assert response.get_json()["results"][0] == {
+        "found": True,
+        "match": "Inglourious Basterds (2009)",
+        "url": "/library/title/movies/War/Inglourious%20Basterds%20(2009)",
+    }
 
 
 def test_watch_check_suggests_near_misses_without_calling_them_found(client, tmp_path, monkeypatch):
@@ -1725,6 +1807,44 @@ def test_torrent_search_retries_a_joined_title_when_original_has_no_results(
     assert response.status_code == 200
     assert calls == ["anchor man 2004", "anchorman 2004"]
     assert response.get_json()["results"][0]["seeders"] == 50
+
+
+def test_torrent_add_remembers_the_selected_release_title(
+    client, list_files, tmp_path, monkeypatch
+):
+    list_files["WATCH_LIST_FILE"].write_text(
+        json.dumps(
+            {
+                "categories": [
+                    {
+                        "name": "Movies",
+                        "items": [{"title": "inglorious bastards", "watched": False}],
+                    }
+                ]
+            }
+        )
+    )
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    monkeypatch.setattr(web_app, "_proxy_to_magneto", lambda _magnet, _host: (True, ""))
+
+    response = client.post(
+        "/api/torrent-add",
+        json={
+            "magnet": "magnet:?xt=alternate-spelling",
+            "name": "Inglourious.Basterds.2009.1080p.BluRay.mkv",
+            "title": "inglorious bastards",
+            "category": "Movies",
+        },
+        headers={"X-CSRF-Token": _csrf(client, "/api/watch")},
+    )
+
+    assert response.status_code == 200
+    saved = json.loads(list_files["WATCH_LIST_FILE"].read_text())
+    assert saved["categories"][0]["items"][0]["release_title"] == "Inglourious Basterds"
+    assert 'data-release-title="Inglourious Basterds"' in client.get("/to-watch").get_data(
+        as_text=True
+    )
 
 
 def test_torrent_search_does_not_retry_when_original_query_succeeds(client, tmp_path, monkeypatch):
