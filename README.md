@@ -283,13 +283,18 @@ Library pages (`web/library_pages.py`):
   the items needing attention (still seeding, duplicate copies, no metadata),
   and the recent rename batches with the undo command.
 
-`examples/clockwork/series-filing.toml` optionally runs
-`scripts/file_completed_series.py` every ten minutes. It supplements Magneto's
-live torrent list with completed entries still present in
-`CLOCKWORK_TORRENT_DIRS`, then links episodes only into show folders that
-already exist. This keeps files left behind by Magneto's remove-with-data-kept
-flow discoverable without guessing that an unknown download should create a
-new library title.
+`examples/clockwork/series-filing.toml` runs `scripts/file_completed_series.py`
+every ten minutes, covering downloads Magneto's own filing misses. Magneto moves
+a finished download into the library only while Transmission still lists it, so
+the job moves videos Transmission no longer lists (removed with data kept) from
+`CLOCKWORK_TORRENT_DIRS` into the library root, where the organizer sorts them.
+It moves nothing while Magneto is unreachable, and leaves in place anything with
+`.part` files or unwritten gaps, changed in the last ten minutes, already linked
+from the library, or whose name the library root already has. Episodes still
+listed by Transmission are linked into show folders that already exist.
+
+Set `CLOCKWORK_TORRENT_DIRS` for this job to the same folder as Magneto's
+`MAGNETO_DOWNLOAD_DIR`; the job prints the folders it scanned.
 
 ### Read and listen libraries
 

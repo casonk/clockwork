@@ -1,6 +1,6 @@
 [[jobs]]
 name = "clockwork-series-filing"
-description = "Link completed episodes from the torrent dirs into existing library show folders"
+description = "File finished downloads from the torrent dirs into the watch library"
 scope = "user"
 service_type = "oneshot"
 working_directory = "%h/git/util-repos/clockwork"
@@ -8,10 +8,12 @@ exec_start = "/usr/bin/python3 %h/git/util-repos/clockwork/scripts/file_complete
 environment_files = ["-%h/.config/clockwork/media-library.env"]
 standard_output = "journal"
 standard_error = "journal"
-timer_description = "File completed episodes into the library"
+timer_description = "File finished downloads into the library"
 
 [jobs.environment]
 CLOCKWORK_WATCH_DIR = "%h/watch"
+# Must match Magneto's MAGNETO_DOWNLOAD_DIR.
+CLOCKWORK_TORRENT_DIRS = "%h/torrents"
 
 [jobs.timer]
 kind = "interval"
@@ -23,5 +25,5 @@ persistent = true
 
 [jobs.cron]
 expression = "*/10 * * * *"
-command = "cd $HOME/git/util-repos/clockwork && /usr/bin/python3 scripts/file_completed_series.py >> $HOME/.local/share/clockwork-media-library/series-filing.cron.log 2>&1"
+command = "cd $HOME/git/util-repos/clockwork && CLOCKWORK_WATCH_DIR=$HOME/watch CLOCKWORK_TORRENT_DIRS=$HOME/torrents /usr/bin/python3 scripts/file_completed_series.py >> $HOME/.local/share/clockwork-media-library/series-filing.cron.log 2>&1"
 comments = ["Auto-generated from systemd timer: every 10m"]
