@@ -6,7 +6,6 @@ Skipped unless ``CLOCKWORK_SAFARI_TARGET`` is set; run it with ``scripts/safari-
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
 import subprocess
@@ -18,7 +17,7 @@ from urllib.parse import quote
 import pytest
 from werkzeug.serving import make_server
 
-from tests.safari_support import WaitTimeout, open_page
+from tests.safari_support import open_page
 
 TARGET = os.environ.get("CLOCKWORK_SAFARI_TARGET", "").strip()
 pytestmark = pytest.mark.skipif(not TARGET, reason="set CLOCKWORK_SAFARI_TARGET to test in Safari")
@@ -202,47 +201,74 @@ def test_subtitle_menu_follows_autoplay_in_fullscreen(page, shots):
     page.wait(f"() => ({CUE})() === 'es episode 2'")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="known bug: the Fullscreen button swapped in by autoplay has no click handler",
-)
 def test_fullscreen_button_still_works_after_autoplay(page):
     _enter_fullscreen(page)
     _autoplay_into_next_episode(page)
     page.click("#fullscreen")
-    with contextlib.suppress(WaitTimeout):
-        page.wait(f"() => ({FULLSCREEN_ID})() === ''", timeout=5)
-    assert page.js(FULLSCREEN_ID) == ""
+    page.wait(f"() => ({FULLSCREEN_ID})() === ''")
+    _enter_fullscreen(page)
+
+
+def _native_buttons(driver, words):
+    """Buttons iPadOS shows whose label holds one of *words*, without the page's own button."""
+    predicate = " OR ".join(f"label CONTAINS[c] '{word}'" for word in words)
+    found = driver.find_elements(
+        "-ios predicate string", f"type == 'XCUIElementTypeButton' AND ({predicate})"
+    )
+    return [item for item in found if "\U0001f4ac" not in (item.get_attribute("label") or "")]
 
 
 @pytest.mark.skipif(TARGET != "ios-simulator", reason="needs the simulator's native controls")
-def test_record_safari_caption_menu_in_fullscreen(page, shots):
-    """Evidence, not a check: screenshot Safari's own caption menu over the fullscreen stage.
+@pytest.mark.parametrize("mode", ["window", "fullscreen"])
+def test_record_safari_caption_menu(page, shots, mode):
+    """Evidence, not a check: screenshot Safari's own caption menu, windowed and fullscreen.
 
-    The menu is drawn by iPadOS, so the page cannot measure it. Review the screenshot and the
-    accessibility tree saved beside it.
+    The menu is drawn by iPadOS, so the page cannot measure it. Compare the two screenshots, and
+    tune the button search from the accessibility trees saved beside them. A step the system
+    refuses skips the test.
     """
-    _enter_fullscreen(page)
-    driver = page.driver
-    page.click("#player")  # show the native controls
+    from selenium.common.exceptions import WebDriverException
+
+    if mode == "fullscreen":
+        _enter_fullscreen(page)
+    # Played and paused, the video offers its full control bar.
+    page.js("""() => {
+          const video = document.getElementById('player');
+          video.muted = true;
+          video.play().then(() => setTimeout(() => video.pause(), 500));
+          return true;
+        }""")
+    page.wait("() => document.getElementById('player').currentTime > 0.3")
     time.sleep(1)
+    driver = page.driver
     web_context = driver.current_context
+    directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or ".")
+
+    def record(name):
+        shots(page, f"native-{mode}-{name}")
+        tree = directory / f"native-{mode}-{name}.xml"
+        tree.write_text(driver.page_source, encoding="utf-8")
+
     driver.switch_to.context("NATIVE_APP")
     try:
-        shots(page, "native-controls")
-        directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or ".")
-        (directory / "native-controls.xml").write_text(driver.page_source, encoding="utf-8")
-        words = ("subtitle", "caption", "media selection", "more")
-        predicate = " OR ".join(f"label CONTAINS[c] '{word}'" for word in words)
-        buttons = driver.find_elements(
-            "-ios predicate string", f"type == 'XCUIElementTypeButton' AND ({predicate})"
-        )
+        words = ("subtitle", "caption", "media selection")
+        if not _native_buttons(driver, words):
+            # Tap the screen itself to bring up the controls. A web element tap on the video makes
+            # Appium calibrate with an overlay in the document, which sits under a fullscreen
+            # element and never sees the tap.
+            size = driver.get_window_size()
+            driver.execute_script(
+                "mobile: tap", {"x": size["width"] // 2, "y": size["height"] * 35 // 100}
+            )
+            time.sleep(1)
+        record("controls")
+        buttons = _native_buttons(driver, words) or _native_buttons(driver, ("more",))
         if not buttons:
-            pytest.skip("no native caption button found; see native-controls.xml")
+            pytest.skip(f"no native caption button found; see native-{mode}-controls.xml")
         buttons[-1].click()
         time.sleep(1.5)
-        shots(page, "native-caption-menu")
-        (directory / "native-caption-menu.xml").write_text(driver.page_source, encoding="utf-8")
+        record("caption-menu")
+    except WebDriverException as error:
+        pytest.skip(f"the simulator refused a native step: {error.msg}")
     finally:
         driver.switch_to.context(web_context)

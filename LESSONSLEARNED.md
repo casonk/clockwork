@@ -20,6 +20,11 @@ should change how future sessions work in this repo.
 
 ## Lessons
 
+- A browser draws its video menus itself, so a page that fullscreens a wrapper around `<video>`
+  needs its own controls for anything that opens a menu. Content swapped in by autoplay is cloned
+  without event listeners: delegate from a node that stays. In the iPad Simulator, an Appium web
+  tap on an element without text calibrates with an overlay that element fullscreen hides; tap
+  natively there.
 - **Every wait in a pause-file consumer must acknowledge the pause.** The upscaler honoured an ECU pause in its other waits but not while idling for playback, so a scheduled GPU job that asked during a stream timed out and failed. When adding a waiting state, check the pause file inside it and test that a request made during that state is acknowledged.
 - A destructive library control must be limited to the same entries the page exposes. Resolve the
   target under its configured root without following symlinks, refuse the root itself, and before

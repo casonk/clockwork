@@ -38,16 +38,21 @@ the player or these tests, and on demand:
 gh workflow run safari.yml --ref <branch>
 ```
 
-Each job uploads its screenshots as an artifact. On a Mac of your own, install the extra
+Each job uploads its screenshots as an artifact. In fullscreen, desktop Safari's screenshots can
+show the video without the page's controls; the assertions measure those in the page.
+
+On a Mac of your own, install the extra
 (`pip install -e ".[dev,safari]"`) and run `scripts/safari-test.sh safari` after
 `safaridriver --enable`, or `scripts/safari-test.sh ios-simulator` with Appium and its
 `xcuitest` driver running (see the workflow for versions).
 
-On the simulator one extra step screenshots Safari's own caption menu over the fullscreen player
-(`ios-simulator-native-caption-menu.png`, with the accessibility tree beside it). It records
-evidence and asserts nothing, because the page cannot measure a menu the system draws.
+On the simulator an extra step screenshots Safari's own caption menu, windowed and over the
+fullscreen player (`ios-simulator-native-<mode>-caption-menu.png`, with the accessibility trees
+beside them). It records evidence and asserts nothing, because the page cannot measure a menu the
+system draws.
 
-## Known failure
+## When the simulator job fails
 
-`test_fullscreen_button_still_works_after_autoplay` is a strict expected failure: the Fullscreen
-button swapped in with the next episode has no click handler. Remove the marker with the fix.
+`safari-shots/appium.log`, in the job's artifact, carries timestamps. Appium waits for Safari to
+announce itself to the web inspector; the tests raise that limit from Appium's 5 seconds
+(`webviewConnectTimeout`) because a loaded runner can take longer.

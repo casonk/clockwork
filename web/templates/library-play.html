@@ -454,7 +454,10 @@
     }
   }
 
-  document.getElementById("fullscreen").addEventListener("click", toggleFullscreen);
+  // Delegated: go() replaces the nav row's buttons, and the clones carry no listeners.
+  navRow.addEventListener("click", function (event) {
+    if (event.target.closest("#fullscreen")) toggleFullscreen();
+  });
 
   video.addEventListener("dblclick", function (event) {
     event.preventDefault();
