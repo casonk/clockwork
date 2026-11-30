@@ -206,6 +206,11 @@ python3 web/media_library.py search --director fincher --year-from 1990
   watch root until the torrent is removed. If Magneto is unreachable, anything
   owned by the `transmission` user is skipped the same way, and a show pack in
   that state is linked rather than renamed.
+- Each applied sync deletes dead symlinks under `movies/` and `shows/` (and
+  the folders that leaves empty). A linked episode dies when Magneto or the
+  organizer later moves its source; removing the link lets the real file be
+  filed. A link whose target is unreadable or on another filesystem is kept.
+  The journal names every link removed and its old target.
 - Every title gets its own folder. Multi-movie packs are split into one
   folder per film, and feature films inside a show pack (`S05M01 ...`) are
   filed under `movies/`. Subtitles and external audio tracks (`.ac3`, `.dts`,

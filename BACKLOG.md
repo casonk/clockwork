@@ -10,12 +10,6 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
-- [ ] [manual:2026-11-30] **Keep episode links from dying when Magneto moves their source** —
-  an episode linked into a show folder while its torrent is still in the torrent folder breaks
-  when Magneto then moves that torrent into the library. 78 such dead links were removed by hand
-  on 2026-11-30 (each episode also had a real copy). Do not link from a download Magneto is
-  about to move, or repair or remove dead links during the library sync.
-
 - [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
 
 - [ ] [codecov:2026-11-20] **Raise patch coverage on PR #234: 57.1429% patched, 3 changed lines have no test coverage.** Files: web/app.py (2 missing, 0%), web/status_helpers.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:234, https://github.com/casonk/clockwork/pull/234#issuecomment-7048929628)
@@ -82,6 +76,10 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-30] **Keep episode links from dying when Magneto moves their source** —
+  done 2026-11-30: each applied library sync removes dead links, then links or files the real
+  episode.
 
 - [x] [manual:2026-11-16] **Enable the series-filing job and torrent-dir access** — done
   2026-11-30: the job was scanning the unused default folder; its local manifest now sets
