@@ -149,7 +149,9 @@ def _ios_simulator():
         # The first run on a machine builds WebDriverAgent, which takes minutes.
         "appium:wdaLaunchTimeout": 600_000,
         "appium:wdaConnectionTimeout": 600_000,
-        # A loaded runner can take longer than the 5 s default to report Safari's web view.
+        # A loaded runner can outlast the defaults: 120 s to finish booting the simulator, and
+        # 5 s to report Safari's web view.
+        "appium:simulatorStartupTimeout": 600_000,
         "appium:webviewConnectTimeout": 60_000,
     }
     udid = os.environ.get("CLOCKWORK_SIM_UDID", "").strip()
