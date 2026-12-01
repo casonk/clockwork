@@ -240,6 +240,10 @@ def test_subtitle_choice_carries_into_the_next_episode(page, row, modes):
     _pick(page, row)
     time.sleep(2)  # Safari may pick a track after the viewer has; the choice must stand
     assert page.js(MODES) == modes
+    # Safari turns a `default` track back on when it selects again, so that mark follows too.
+    defaults = "() => [...document.querySelectorAll('#player track')].map(t => t.default)"
+    chosen = [mode == "showing" for mode in modes]
+    assert page.js(defaults) == chosen
     # A timeline of what the browser does to the next episode's tracks, shown if this fails.
     page.js("""() => {
           const video = document.getElementById('player');
@@ -256,6 +260,7 @@ def test_subtitle_choice_carries_into_the_next_episode(page, row, modes):
     page.wait("() => document.getElementById('player').currentTime > 0.5")
     time.sleep(2)  # a browser that picks tracks late has done so by now
     assert page.js(MODES) == modes, "\n".join(page.js("() => window.__tracks"))
+    assert page.js(defaults) == chosen
 
 
 def test_file_links_name_the_next_episode_after_autoplay(page):

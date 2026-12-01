@@ -344,14 +344,12 @@
     return showing ? showing.label : null;
   }
 
-  // Show one track, or none. Safari picks a track on its own, sometimes after the viewer has,
-  // and skips only tracks whose mode a script changed. "disabled" on a disabled track is no
-  // change, so pass through "hidden".
+  // Show one track, or none. Safari re-runs its own track selection (when playback starts, for
+  // one) and, with nothing showing, turns the `default` track on, so `default` follows the choice.
   function setSubtitles(wanted) {
-    subtitleTracks().forEach(function (track) {
-      if (track === wanted) { track.mode = "showing"; return; }
-      track.mode = "hidden";
-      track.mode = "disabled";
+    video.querySelectorAll("track").forEach(function (element) {
+      element.toggleAttribute("default", element.track === wanted);
+      element.track.mode = element.track === wanted ? "showing" : "disabled";
     });
     markCaptions();
   }
