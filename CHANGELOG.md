@@ -2,6 +2,10 @@
 
 ## Unreleased
 - The web UI refuses a placeholder or short (under 32 characters) `CLOCKWORK_WEB_SECRET` and signs sessions with a random key instead. **Upgrade note:** put a long random value in `~/.config/clockwork/clockwork-web.env` to keep sessions across restarts.
+- Choosing **Off** in the library player's Subtitles menu now sticks in Safari, even before the video has started.
+- When the library player moves to the next episode, **Download** and the file details now describe that episode, and your subtitle choice (including Off) carries over.
+- The library player's **Fullscreen** button keeps working after autoplay moves to the next episode.
+- The iPad Simulator Safari tests wait longer for Safari to connect, and the step that records the system caption menu (windowed and fullscreen) taps the screen directly and never fails the run.
 - Automatic list lookups have a `jp` store region (Amazon.co.jp, Rakuten, Yahoo! Shopping, Yodobashi; LOHACO for groceries; Japanese JustWatch and Apple Music). `us` stays the default: set `CLOCKWORK_LOOKUP_REGION`, or use **Lookup region** on a list page for one browser.
 - The library sync removes dead episode links, left behind when Magneto or the organizer moves a linked download, so the episode can be filed again.
 - Safari tests for the library player: `scripts/safari-test.sh` runs them in emulated WebKit on Linux, and a `Safari` workflow runs them in desktop Safari and the iPad Simulator on macOS (`docs/safari-testing.md`).

@@ -38,16 +38,25 @@ the player or these tests, and on demand:
 gh workflow run safari.yml --ref <branch>
 ```
 
-Each job uploads its screenshots as an artifact. On a Mac of your own, install the extra
+Each job uploads its screenshots as an artifact. In fullscreen, desktop Safari's screenshots can
+show the video without the page's controls; the assertions measure those in the page.
+
+On a Mac of your own, install the extra
 (`pip install -e ".[dev,safari]"`) and run `scripts/safari-test.sh safari` after
 `safaridriver --enable`, or `scripts/safari-test.sh ios-simulator` with Appium and its
 `xcuitest` driver running (see the workflow for versions).
 
-On the simulator one extra step screenshots Safari's own caption menu over the fullscreen player
-(`ios-simulator-native-caption-menu.png`, with the accessibility tree beside it). It records
-evidence and asserts nothing, because the page cannot measure a menu the system draws.
+On the simulator an extra step screenshots Safari's own caption menu, windowed and over the
+fullscreen player (`ios-simulator-native-<mode>-caption-menu.png`, with the accessibility trees
+beside them). It records evidence and asserts nothing, because the page cannot measure a menu the
+system draws. It has not captured that menu yet: in the runs so far the iPad Simulator never showed
+the video's control bar after a tap, so the step skips.
 
-## Known failure
+## When the simulator job fails
 
-`test_fullscreen_button_still_works_after_autoplay` is a strict expected failure: the Fullscreen
-button swapped in with the next episode has no click handler. Remove the marker with the fix.
+`safari-shots/appium.log`, in the job's artifact, carries timestamps. Appium waits for Safari to
+announce itself to the web inspector; the tests raise that limit from Appium's 5 seconds
+(`webviewConnectTimeout`) because a loaded runner can take longer (27 s and 5.3 s were measured).
+A click that fails before the tap, as on a simulator that is still settling, is retried. The wait
+for the simulator to finish booting is raised from 120 s (`simulatorStartupTimeout`). If the job was
+never assigned a runner ("not acquired by Runner"), GitHub was short of macOS capacity: re-run it.

@@ -70,7 +70,7 @@ jobs:
         if: matrix.target == 'ios-simulator'
         run: |
           mkdir -p safari-shots
-          nohup appium --port 4723 --log-no-colors > safari-shots/appium.log 2>&1 &
+          nohup appium --port 4723 --log-no-colors --log-timestamp > safari-shots/appium.log 2>&1 &
           for _ in $(seq 1 60); do
             curl --silent --fail http://127.0.0.1:4723/status && exit 0
             sleep 1

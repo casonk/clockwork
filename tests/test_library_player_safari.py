@@ -6,7 +6,6 @@ Skipped unless ``CLOCKWORK_SAFARI_TARGET`` is set; run it with ``scripts/safari-
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
 import subprocess
@@ -132,9 +131,29 @@ def shots(tmp_path):
     return lambda page, name: page.screenshot(directory / f"{TARGET}-{name}.png")
 
 
+def _open_menu(page, shots, name):
+    """Tap Subtitles. Tap once more only if the first tap never reached the page."""
+    page.js(
+        "() => { window.__clicks = []; if (!window.__recording) { window.__recording = true;"
+        " document.addEventListener('click', e => window.__clicks.push("
+        "(e.target.id || e.target.tagName) + ' @' + e.clientX + ',' + e.clientY), true); }"
+        " return true; }"
+    )
+    for attempt in (1, 2):
+        page.click("#captions")
+        try:
+            page.wait(MENU_OPEN, timeout=10)
+            return
+        except WaitTimeout:
+            shots(page, f"{name}-menu-closed-{attempt}")
+            clicks = page.js("() => window.__clicks")
+            print(f"menu closed after tap {attempt}; clicks the page received: {clicks}")
+            if clicks or attempt == 2:
+                raise
+
+
 def _check_menu(page, shots, name):
-    page.click("#captions")
-    page.wait(MENU_OPEN)
+    _open_menu(page, shots, name)
     shots(page, name)
     items = page.js(MENU)
     assert [item["text"] for item in items] == ["Off", "en", "es"], items
@@ -202,47 +221,122 @@ def test_subtitle_menu_follows_autoplay_in_fullscreen(page, shots):
     page.wait(f"() => ({CUE})() === 'es episode 2'")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="known bug: the Fullscreen button swapped in by autoplay has no click handler",
-)
 def test_fullscreen_button_still_works_after_autoplay(page):
     _enter_fullscreen(page)
     _autoplay_into_next_episode(page)
     page.click("#fullscreen")
-    with contextlib.suppress(WaitTimeout):
-        page.wait(f"() => ({FULLSCREEN_ID})() === ''", timeout=5)
-    assert page.js(FULLSCREEN_ID) == ""
+    page.wait(f"() => ({FULLSCREEN_ID})() === ''")
+    _enter_fullscreen(page)
+
+
+@pytest.mark.parametrize(
+    ("row", "modes"),
+    [(1, ["disabled", "disabled"]), (3, ["disabled", "showing"])],
+    ids=["off", "spanish"],
+)
+def test_subtitle_choice_carries_into_the_next_episode(page, row, modes):
+    page.click("#captions")
+    page.wait(MENU_OPEN)
+    _pick(page, row)
+    time.sleep(2)  # Safari may pick a track after the viewer has; the choice must stand
+    assert page.js(MODES) == modes
+    # Safari turns a `default` track back on when it selects again, so that mark follows too.
+    defaults = "() => [...document.querySelectorAll('#player track')].map(t => t.default)"
+    chosen = [mode == "showing" for mode in modes]
+    assert page.js(defaults) == chosen
+    # A timeline of what the browser does to the next episode's tracks, shown if this fails.
+    page.js("""() => {
+          const video = document.getElementById('player');
+          window.__tracks = [];
+          const note = event => window.__tracks.push([Math.round(performance.now()), event,
+            video.readyState, [...video.querySelectorAll('track')]
+              .map(t => (t.default ? '*' : '') + t.track.mode)].join(' '));
+          video.textTracks.addEventListener('change', () => note('change'));
+          ['loadstart', 'loadedmetadata', 'canplay', 'playing']
+            .forEach(name => video.addEventListener(name, () => note(name)));
+          return true;
+        }""")
+    _autoplay_into_next_episode(page)
+    page.wait("() => document.getElementById('player').currentTime > 0.5")
+    time.sleep(2)  # a browser that picks tracks late has done so by now
+    assert page.js(MODES) == modes, "\n".join(page.js("() => window.__tracks"))
+    assert page.js(defaults) == chosen
+
+
+def test_file_links_name_the_next_episode_after_autoplay(page):
+    link = """() => decodeURIComponent(
+      document.querySelector('a[href*="download=1"]').getAttribute('href'))"""
+    assert "S01E01" in page.js(link)
+    _autoplay_into_next_episode(page)
+    assert "S01E02" in page.js(link)
+
+
+def _native_buttons(driver, words):
+    """Buttons iPadOS shows whose label holds one of *words*, without the page's own button."""
+    predicate = " OR ".join(f"label CONTAINS[c] '{word}'" for word in words)
+    found = driver.find_elements(
+        "-ios predicate string", f"type == 'XCUIElementTypeButton' AND ({predicate})"
+    )
+    return [item for item in found if "\U0001f4ac" not in (item.get_attribute("label") or "")]
 
 
 @pytest.mark.skipif(TARGET != "ios-simulator", reason="needs the simulator's native controls")
-def test_record_safari_caption_menu_in_fullscreen(page, shots):
-    """Evidence, not a check: screenshot Safari's own caption menu over the fullscreen stage.
+@pytest.mark.parametrize("mode", ["window", "fullscreen"])
+def test_record_safari_caption_menu(page, shots, mode):
+    """Evidence, not a check: screenshot Safari's own caption menu, windowed and fullscreen.
 
-    The menu is drawn by iPadOS, so the page cannot measure it. Review the screenshot and the
-    accessibility tree saved beside it.
+    The menu is drawn by iPadOS, so the page cannot measure it. Compare the two screenshots, and
+    tune the button search from the accessibility trees saved beside them. A step the system
+    refuses skips the test.
     """
-    _enter_fullscreen(page)
+    from selenium.common.exceptions import WebDriverException
+
+    if mode == "fullscreen":
+        _enter_fullscreen(page)
+    play = """() => {
+      const video = document.getElementById('player');
+      video.muted = true;
+      video.play();
+      return true;
+    }"""
+    page.js(play)
+    page.wait("() => document.getElementById('player').currentTime > 0.3")
     driver = page.driver
-    page.click("#player")  # show the native controls
-    time.sleep(1)
     web_context = driver.current_context
-    driver.switch_to.context("NATIVE_APP")
-    try:
-        shots(page, "native-controls")
-        directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or ".")
-        (directory / "native-controls.xml").write_text(driver.page_source, encoding="utf-8")
-        words = ("subtitle", "caption", "media selection", "more")
-        predicate = " OR ".join(f"label CONTAINS[c] '{word}'" for word in words)
-        buttons = driver.find_elements(
-            "-ios predicate string", f"type == 'XCUIElementTypeButton' AND ({predicate})"
+    directory = Path(os.environ.get("CLOCKWORK_SAFARI_SHOTS") or ".")
+    words = ("subtitle", "caption", "media selection")
+
+    def record(name):
+        shots(page, f"native-{mode}-{name}")
+        tree = directory / f"native-{mode}-{name}.xml"
+        tree.write_text(driver.page_source, encoding="utf-8")
+
+    def summon_controls(name):
+        """Tap the video off its centre button, screenshot at once, and look for the buttons."""
+        driver.switch_to.context("NATIVE_APP")
+        # Tap the screen itself. A web element tap on the video makes Appium calibrate with an
+        # overlay in the document, which sits under a fullscreen element and never sees the tap.
+        size = driver.get_window_size()
+        driver.execute_script(
+            "mobile: tap", {"x": size["width"] // 4, "y": size["height"] * 38 // 100}
         )
+        time.sleep(0.5)
+        record(name)
+        return _native_buttons(driver, words) or _native_buttons(driver, ("more",))
+
+    try:
+        buttons = summon_controls("controls-playing")
         if not buttons:
-            pytest.skip("no native caption button found; see native-controls.xml")
+            # Controls fade while playing; a paused video keeps them.
+            driver.switch_to.context(web_context)
+            page.js("() => { document.getElementById('player').pause(); return true; }")
+            buttons = summon_controls("controls-paused")
+        if not buttons:
+            pytest.skip(f"no native caption button found; see native-{mode}-controls-*")
         buttons[-1].click()
         time.sleep(1.5)
-        shots(page, "native-caption-menu")
-        (directory / "native-caption-menu.xml").write_text(driver.page_source, encoding="utf-8")
+        record("caption-menu")
+    except WebDriverException as error:
+        pytest.skip(f"the simulator refused a native step: {error.msg}")
     finally:
         driver.switch_to.context(web_context)

@@ -20,6 +20,17 @@ should change how future sessions work in this repo.
 
 ## Lessons
 
+- A browser draws its video menus itself, so a page that fullscreens a wrapper around `<video>`
+  needs its own controls for anything that opens a menu. Content swapped in by autoplay is cloned
+  without event listeners: delegate from a node that stays. In the iPad Simulator, an Appium web
+  tap on an element without text calibrates with an overlay that element fullscreen hides; tap
+  natively there. On a cold simulator allow Appium well over its 5 s web view default (27 s was
+  measured), and retry a tap that fails while the element is still being located.
+- Safari re-runs its subtitle track selection after the viewer has chosen (playback starting was
+  enough) and turns the `<track default>` one on when none is showing, whatever a script set. Move
+  or remove the `default` attribute with every choice. Playwright's Linux WebKit does not do this;
+  three guessed fixes failed until an event timeline from real Safari and WebKit's
+  `configureTextTracks` source showed the mechanism.
 - **Every wait in a pause-file consumer must acknowledge the pause.** The upscaler honoured an ECU pause in its other waits but not while idling for playback, so a scheduled GPU job that asked during a stream timed out and failed. When adding a waiting state, check the pause file inside it and test that a request made during that state is acknowledged.
 - A destructive library control must be limited to the same entries the page exposes. Resolve the
   target under its configured root without following symlinks, refuse the root itself, and before
