@@ -17,7 +17,7 @@ from urllib.parse import quote
 import pytest
 from werkzeug.serving import make_server
 
-from tests.safari_support import open_page
+from tests.safari_support import WaitTimeout, open_page
 
 TARGET = os.environ.get("CLOCKWORK_SAFARI_TARGET", "").strip()
 pytestmark = pytest.mark.skipif(not TARGET, reason="set CLOCKWORK_SAFARI_TARGET to test in Safari")
@@ -131,9 +131,29 @@ def shots(tmp_path):
     return lambda page, name: page.screenshot(directory / f"{TARGET}-{name}.png")
 
 
+def _open_menu(page, shots, name):
+    """Tap Subtitles. Tap once more only if the first tap never reached the page."""
+    page.js(
+        "() => { window.__clicks = []; if (!window.__recording) { window.__recording = true;"
+        " document.addEventListener('click', e => window.__clicks.push("
+        "(e.target.id || e.target.tagName) + ' @' + e.clientX + ',' + e.clientY), true); }"
+        " return true; }"
+    )
+    for attempt in (1, 2):
+        page.click("#captions")
+        try:
+            page.wait(MENU_OPEN, timeout=10)
+            return
+        except WaitTimeout:
+            shots(page, f"{name}-menu-closed-{attempt}")
+            clicks = page.js("() => window.__clicks")
+            print(f"menu closed after tap {attempt}; clicks the page received: {clicks}")
+            if clicks or attempt == 2:
+                raise
+
+
 def _check_menu(page, shots, name):
-    page.click("#captions")
-    page.wait(MENU_OPEN)
+    _open_menu(page, shots, name)
     shots(page, name)
     items = page.js(MENU)
     assert [item["text"] for item in items] == ["Off", "en", "es"], items
@@ -218,9 +238,22 @@ def test_subtitle_choice_carries_into_the_next_episode(page, row, modes):
     page.click("#captions")
     page.wait(MENU_OPEN)
     _pick(page, row)
+    # A timeline of what the browser does to the next episode's tracks, shown if this fails.
+    page.js("""() => {
+          const video = document.getElementById('player');
+          window.__tracks = [];
+          const note = event => window.__tracks.push([Math.round(performance.now()), event,
+            video.readyState, [...video.querySelectorAll('track')]
+              .map(t => (t.default ? '*' : '') + t.track.mode)].join(' '));
+          video.textTracks.addEventListener('change', () => note('change'));
+          ['loadstart', 'loadedmetadata', 'canplay', 'playing']
+            .forEach(name => video.addEventListener(name, () => note(name)));
+          return true;
+        }""")
     _autoplay_into_next_episode(page)
     page.wait("() => document.getElementById('player').currentTime > 0.5")
-    assert page.js(MODES) == modes
+    time.sleep(2)  # a browser that picks tracks late has done so by now
+    assert page.js(MODES) == modes, "\n".join(page.js("() => window.__tracks"))
     # The tracks' own defaults must agree: not every browser applies them before the video is ready.
     defaults = page.js("() => [...document.querySelectorAll('#player track')].map(t => t.default)")
     assert defaults == [mode == "showing" for mode in modes]

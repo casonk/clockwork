@@ -349,7 +349,13 @@
     const tracks = subtitleTracks();
     const wanted = tracks.find(function (track) { return track.label === label; });
     if (label !== null && !wanted) return;
-    tracks.forEach(function (track) { track.mode = track === wanted ? "showing" : "disabled"; });
+    tracks.forEach(function (track) {
+      if (track === wanted) { track.mode = "showing"; return; }
+      // Safari later enables a track no script has changed, and "disabled" on a disabled track
+      // is no change.
+      track.mode = "hidden";
+      track.mode = "disabled";
+    });
     markCaptions();
   }
 
@@ -443,6 +449,7 @@
       const subtitles = subtitleChoice();
       preferSubtitles(nextVideo, subtitles);
       replaceChildren(video, nextVideo);
+      chooseSubtitles(subtitles);  // now, ahead of the browser's own track selection
 
       const currentQuality = select.value;
       select.innerHTML = nextQuality.innerHTML;
@@ -469,7 +476,7 @@
       video.currentTime = 0;
       autoStartPending = true;
       video.autoplay = true;
-      // After the browser has applied the new tracks' defaults, or they would override this.
+      // Again once the video is ready, in case loading it reset the modes.
       video.addEventListener("loadedmetadata", function () { chooseSubtitles(subtitles); }, { once: true });
       load(select.value, true);
     } catch (_error) {
