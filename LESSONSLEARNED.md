@@ -26,10 +26,10 @@ should change how future sessions work in this repo.
   tap on an element without text calibrates with an overlay that element fullscreen hides; tap
   natively there. On a cold simulator allow Appium well over its 5 s web view default (27 s was
   measured), and retry a tap that fails while the element is still being located.
-- Safari picks subtitle tracks on its own after a video's tracks are inserted, and disabling an
-  already disabled track does not stop it. To carry a choice, change each new track's mode at once
-  (`hidden`, then `disabled`) and set the `default` attributes to match. Playwright's Linux WebKit
-  does not pick tracks this way, so only real Safari can test it.
+- Safari picks a subtitle track on its own, possibly after the viewer has chosen, and skips only
+  tracks whose mode a script changed. Disabling a disabled track changes nothing, so Off must pass
+  through `hidden`, in a menu as much as after a track swap. Playwright's Linux WebKit does not
+  pick tracks this way; a timeline of track events from real Safari found it after two wrong fixes.
 - **Every wait in a pause-file consumer must acknowledge the pause.** The upscaler honoured an ECU pause in its other waits but not while idling for playback, so a scheduled GPU job that asked during a stream timed out and failed. When adding a waiting state, check the pause file inside it and test that a request made during that state is acknowledged.
 - A destructive library control must be limited to the same entries the page exposes. Resolve the
   target under its configured root without following symlinks, refuse the root itself, and before

@@ -344,28 +344,22 @@
     return showing ? showing.label : null;
   }
 
-  // A label the video does not have leaves its own default alone.
-  function chooseSubtitles(label) {
-    const tracks = subtitleTracks();
-    const wanted = tracks.find(function (track) { return track.label === label; });
-    if (label !== null && !wanted) return;
-    tracks.forEach(function (track) {
+  // Show one track, or none. Safari picks a track on its own, sometimes after the viewer has,
+  // and skips only tracks whose mode a script changed. "disabled" on a disabled track is no
+  // change, so pass through "hidden".
+  function setSubtitles(wanted) {
+    subtitleTracks().forEach(function (track) {
       if (track === wanted) { track.mode = "showing"; return; }
-      // Safari later enables a track no script has changed, and "disabled" on a disabled track
-      // is no change.
       track.mode = "hidden";
       track.mode = "disabled";
     });
     markCaptions();
   }
 
-  // Called on the next video's tracks before they go in. Safari applies `default` late, and
-  // disabling an already disabled track does not stop it, so Off needs the attribute gone.
-  function preferSubtitles(media, label) {
-    const tracks = Array.from(media.querySelectorAll("track"));
-    const wanted = tracks.find(function (track) { return track.getAttribute("label") === label; });
-    if (label !== null && !wanted) return;
-    tracks.forEach(function (track) { track.toggleAttribute("default", track === wanted); });
+  // A label the video does not have leaves its own default alone.
+  function chooseSubtitles(label) {
+    const wanted = subtitleTracks().find(function (track) { return track.label === label; });
+    if (label === null || wanted) setSubtitles(wanted);
   }
 
   function closeCaptions() {
@@ -389,9 +383,8 @@
       item.setAttribute("aria-checked", chosen ? "true" : "false");
       item.textContent = (chosen ? "✓ " : "") + (track ? track.label : "Off");
       item.addEventListener("click", function () {
-        subtitleTracks().forEach(function (other) { other.mode = other === track ? "showing" : "disabled"; });
+        setSubtitles(track);
         closeCaptions();
-        markCaptions();
         document.getElementById("captions").focus();
       });
       return item;
@@ -447,7 +440,6 @@
         else video.removeAttribute(name);
       });
       const subtitles = subtitleChoice();
-      preferSubtitles(nextVideo, subtitles);
       replaceChildren(video, nextVideo);
       chooseSubtitles(subtitles);  // now, ahead of the browser's own track selection
 
