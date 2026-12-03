@@ -31,11 +31,11 @@ standard_error = "journal"
 kind = "interval"
 on_boot_sec = "2m"
 on_startup_sec = "2m"
-on_unit_active_sec = "5m"
-on_unit_inactive_sec = "5m"
+on_unit_active_sec = "1m"
+on_unit_inactive_sec = "1m"
 persistent = true
 
 [jobs.cron]
-expression = "*/5 * * * *"
+expression = "* * * * *"
 command = "cd $HOME/git/util-repos/magneto && $HOME/git/util-repos/magneto/.venv/bin/magneto notify >> $HOME/.local/share/magneto-notify/cron.log 2>&1"
-comments = ["Auto-generated from systemd timer: every 5m"]
+comments = ["Auto-generated from systemd timer: every 1m"]

@@ -20,11 +20,11 @@ CLOCKWORK_WATCH_DIR = "%h/watch"
 kind = "interval"
 on_boot_sec = "10m"
 on_startup_sec = "10m"
-on_unit_active_sec = "30m"
-on_unit_inactive_sec = "30m"
+on_unit_active_sec = "5m"
+on_unit_inactive_sec = "5m"
 persistent = true
 
 [jobs.cron]
-expression = "*/30 * * * *"
+expression = "*/5 * * * *"
 command = "cd $HOME/git/util-repos/clockwork && /usr/bin/python3 web/media_library.py sync >> $HOME/.local/share/clockwork-media-library/cron.log 2>&1"
-comments = ["Auto-generated from systemd timer: every 30m"]
+comments = ["Auto-generated from systemd timer: every 5m"]
