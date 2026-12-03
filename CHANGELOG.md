@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Adding or removing a Home placeholder in the Themes editor now reconciles the returned canonical placeholder list in
+  place instead of delaying and reloading the entire page, preserving unsaved theme edits.
 - Tradility's Sectors and Industries view lists dividend payments that still have no ticker and the tickers left out of actual performance. The page is synced from Tradility.
 - The web UI refuses a placeholder or short (under 32 characters) `CLOCKWORK_WEB_SECRET` and signs sessions with a random key instead. **Upgrade note:** put a long random value in `~/.config/clockwork/clockwork-web.env` to keep sessions across restarts.
 - Choosing **Off** in the library player's Subtitles menu now sticks in Safari, even before the video has started.

@@ -423,6 +423,10 @@ def test_the_page_offers_placeholder_cards(client):
     assert 'id="ph-name"' in html and 'id="ph-repo"' in html
     assert "To Code item" in html and "Register placeholder" in html
     assert 'api("/api/placeholders"' in EDITOR_JS
+    placeholder_code = EDITOR_JS[EDITOR_JS.index("function registerPlaceholder") :]
+    assert "acceptPlaceholderState(res.data)" in placeholder_code
+    assert "Registering reloads this page" not in placeholder_code
+    assert "Removing reloads this page" not in placeholder_code
 
 
 def test_registering_a_placeholder_shows_it_on_home_and_adds_a_to_code_item(client, list_files):

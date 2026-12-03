@@ -684,15 +684,17 @@
     };
   }
 
-  function unsavedThemes() {
-    return S && snapshot() !== saved;
+  function acceptPlaceholderState(data) {
+    if (data.csrf_token) CSRF = data.csrf_token;
+    PLACEHOLDERS = data.cards || [];
+    fillPlaceholderChoices(data);
+    renderPlaceholders();
   }
 
   function registerPlaceholder() {
     var body = placeholderBody();
     if (!body.name) { say("Give the placeholder a name.", "err"); return; }
     if (!body.repo) { say("Name the repository the To Code item belongs to.", "err"); return; }
-    if (unsavedThemes() && !confirm("You have unsaved theme edits. Registering reloads this page and drops them.")) return;
     say("Registering…", "");
     api("/api/placeholders", body).then(function (res) {
       if (!res.data.ok) { say(res.data.error || "Could not register the placeholder.", "err"); return; }
@@ -700,18 +702,20 @@
       var extra = res.data.code === "already listed"
         ? " That To Code item was already listed."
         : " Added a To Code item in " + where + ".";
-      say("Registered " + res.data.card.name + "." + extra + " Reloading…", "ok");
-      setTimeout(function () { location.reload(); }, 700);
+      acceptPlaceholderState(res.data);
+      $("ph-name").value = "";
+      $("ph-icon").value = "";
+      $("ph-path").value = "";
+      say("Registered " + res.data.card.name + "." + extra, "ok");
     }).catch(function () { say("Could not reach Clockwork.", "err"); });
   }
 
   function removePlaceholder(card) {
     if (!confirm("Remove the " + card.name + " card? The To Code item stays.")) return;
-    if (unsavedThemes() && !confirm("You have unsaved theme edits. Removing reloads this page and drops them.")) return;
     api("/api/placeholders/remove", { id: card.id }).then(function (res) {
       if (!res.data.ok) { say(res.data.error || "Could not remove the placeholder.", "err"); return; }
-      say("Removed " + card.name + ". Reloading…", "ok");
-      setTimeout(function () { location.reload(); }, 500);
+      acceptPlaceholderState(res.data);
+      say("Removed " + card.name + ".", "ok");
     }).catch(function () { say("Could not reach Clockwork.", "err"); });
   }
 
@@ -720,11 +724,8 @@
     if (!form) return;
     form.addEventListener("submit", function (ev) { ev.preventDefault(); registerPlaceholder(); });
     api("/api/placeholders").then(function (res) {
-      if (res.data.csrf_token) CSRF = res.data.csrf_token;
       if (!res.data.ok) { say(res.data.error || "Could not load placeholder cards.", "err"); return; }
-      PLACEHOLDERS = res.data.cards || [];
-      fillPlaceholderChoices(res.data);
-      renderPlaceholders();
+      acceptPlaceholderState(res.data);
     }).catch(function () { say("Could not reach Clockwork.", "err"); });
   }
 
