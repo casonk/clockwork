@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The watch-library organize/catalog timer runs every 2 minutes (was 5).
 - Scan more often: the watch-library organize/catalog timer runs every 5 minutes (was 30) and the Magneto
   notify/filing timer every minute (was 5), so a finished download shows up in the library sooner.
 - Adding or removing a Home placeholder in the Themes editor now reconciles the returned canonical placeholder list in
