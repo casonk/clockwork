@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+
+- Scan more often: the watch-library organize/catalog timer runs every 5 minutes (was 30) and the Magneto
+  notify/filing timer every minute (was 5), so a finished download shows up in the library sooner.
 - Adding or removing a Home placeholder in the Themes editor now reconciles the returned canonical placeholder list in
   place instead of delaying and reloading the entire page, preserving unsaved theme edits.
 - Tradility's Sectors and Industries view lists dividend payments that still have no ticker and the tickers left out of actual performance. The page is synced from Tradility.

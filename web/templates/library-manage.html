@@ -16,7 +16,7 @@
     <span class="small muted">
       Organize new downloads, rename drifted files, refresh metadata.
       {% if service.ExecMainExitTimestamp %}Last run {{ service.ExecMainExitTimestamp }}{% if service.Result and service.Result != "success" %} <span class="badge warn">{{ service.Result }}</span>{% endif %}.{% endif %}
-      {% if timer.ActiveState == "active" %}Runs every 30 minutes.{% else %}<span class="badge warn">timer {{ timer.ActiveState or "not installed" }}</span>{% endif %}
+      {% if timer.ActiveState == "active" %}Runs every 5 minutes.{% else %}<span class="badge warn">timer {{ timer.ActiveState or "not installed" }}</span>{% endif %}
     </span>
   </div>
   {% if log %}<pre class="small muted" style="margin-top:10px; white-space:pre-wrap; overflow-wrap:anywhere">{{ log|join("\n") }}</pre>{% endif %}

@@ -49,14 +49,14 @@ def test_render_system_scope_interval_timer_for_snowbridge_example():
 def test_notify_and_library_timers_rearm_after_the_user_manager_restarts():
     root = Path(__file__).resolve().parent.parent
     cases = [
-        (root / "examples/magneto/web-service.toml", "magneto-notify", "2m", "5m"),
-        (root / "examples/magneto/web-service.local.toml", "magneto-notify", "2m", "5m"),
-        (root / "examples/clockwork/media-library.toml", "clockwork-media-library", "10m", "30m"),
+        (root / "examples/magneto/web-service.toml", "magneto-notify", "2m", "1m"),
+        (root / "examples/magneto/web-service.local.toml", "magneto-notify", "2m", "1m"),
+        (root / "examples/clockwork/media-library.toml", "clockwork-media-library", "10m", "5m"),
         (
             root / "examples/clockwork/media-library.local.toml",
             "clockwork-media-library",
             "10m",
-            "30m",
+            "5m",
         ),
     ]
     for path, name, startup, interval in cases:
