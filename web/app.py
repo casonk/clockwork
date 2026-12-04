@@ -9829,6 +9829,58 @@ def api_groceries_toggle_item():
     return jsonify({"ok": True, "data": data})
 
 
+@app.post("/api/groceries/toggle-favorite")
+def api_groceries_toggle_favorite():
+    try:
+        payload = request.get_json(force=True) or {}
+    except Exception:
+        return jsonify({"ok": False, "error": "Invalid JSON"}), 400
+    category = str(payload.get("category") or "").strip()
+    item_name = str(payload.get("item") or payload.get("name") or "").strip()
+    data = load_groceries()
+    cat = _find_category(data, category)
+    item = (
+        next((i for i in cat["items"] if i["name"].lower() == item_name.lower()), None)
+        if cat
+        else None
+    )
+    if item is None:
+        return jsonify({"ok": False, "error": "item not found"}), 404
+    item["favorite"] = (
+        bool(payload["favorite"]) if "favorite" in payload else not item.get("favorite", False)
+    )
+    save_groceries(data)
+    _log_event(
+        GROCERIES_HISTORY_FILE,
+        "favorite" if item["favorite"] else "unfavorite",
+        item=item_name,
+        category=category,
+    )
+    return jsonify({"ok": True, "data": data})
+
+
+@app.post("/api/benchmark/list-mutation")
+def benchmark_list_mutation():
+    """Safe synthetic canonical-state target for Tachometer; never touches owner lists."""
+    payload = request.get_json(silent=True) or {}
+    nonce = str(payload.get("nonce") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", nonce):
+        return jsonify({"ok": False, "error": "valid nonce required"}), 400
+    state = app.config.setdefault("LIST_MUTATION_BENCHMARK_STATE", {})
+    state[nonce] = {"name": nonce, "done": True}
+    while len(state) > 100:
+        state.pop(next(iter(state)))
+    return jsonify({"ok": True, "item": state[nonce]}), 202
+
+
+@app.get("/api/benchmark/list-mutation/<nonce>")
+def benchmark_list_mutation_state(nonce: str):
+    item = app.config.setdefault("LIST_MUTATION_BENCHMARK_STATE", {}).get(nonce)
+    if item is None:
+        return jsonify({"ok": False, "error": "nonce not found"}), 404
+    return jsonify({"ok": True, "item": item})
+
+
 @app.post("/api/groceries/delete-item")
 def api_groceries_delete_item():
     try:

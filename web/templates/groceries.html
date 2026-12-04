@@ -475,7 +475,7 @@
     </form>
     <div>
       <h1>🛒 Groceries</h1>
-      <div class="subtitle">
+      <div class="subtitle" data-list-summary>
         {% if total == 0 %}No items yet{% else %}{{ stocked }} / {{ total }} stocked{% if favorites %} · {{ favorites }} starred{% endif %}{% endif %}
       </div>
     </div>
@@ -632,7 +632,7 @@
 
 {% if total > 0 %}
 <div class="progress-bar">
-  <div class="progress-fill" style="width: {{ (stocked / total * 100) | int }}%"></div>
+  <div class="progress-fill" data-list-progress style="width: {{ (stocked / total * 100) | int }}%"></div>
 </div>
 {% endif %}
 
@@ -649,7 +649,7 @@
 {% endif %}
 {% endwith %}
 
-<main data-list-groups="groceries" data-total="{{ total }}">
+<main data-list-groups="groceries" data-list-api="/api/groceries" data-list-kind="groceries" data-status-field="stocked" data-total="{{ total }}">
   <details class="rules-panel" id="rules" {% if request.args.get('show_rules') %}open{% endif %}>
     <summary>Receipt matching rules ({{ rules_count }})</summary>
     <p class="rules-help">Each token below can match words in one receipt line. When you press Sync, a matching receipt can mark that grocery item as stocked. Item names and built-in aliases also match receipts. Removing a token rejects it from future generated suggestions; it does not change items already stocked.</p>
@@ -754,8 +754,8 @@
       </summary>
       <div class="items">
       {% for item in group['items'] %}
-      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-favorite="{{ 'true' if item.favorite else 'false' }}" data-needed="{{ 'false' if item.stocked else 'true' }}" data-auto-lookup data-lookup-kind="groceries" data-lookup-query="{{ item.name }}">
-        <form class="check-form" method="post" action="/groceries/toggle-item">
+      <div class="item" data-list-mutation-row data-category="{{ cat.name }}" data-item="{{ item.name }}" data-status="{{ 'true' if item.stocked else 'false' }}" data-search-item="{{ item.name }} {{ item.type or '' }}" data-favorite="{{ 'true' if item.favorite else 'false' }}" data-needed="{{ 'false' if item.stocked else 'true' }}" data-auto-lookup data-lookup-kind="groceries" data-lookup-query="{{ item.name }}">
+        <form class="check-form" method="post" action="/groceries/toggle-item" data-list-mutation="toggle-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
           <input type="hidden" name="item"     value="{{ item.name }}">
@@ -766,7 +766,7 @@
           </button>
         </form>
 
-        <form class="favorite-form" method="post" action="/groceries/toggle-favorite">
+        <form class="favorite-form" method="post" action="/groceries/toggle-favorite" data-list-mutation="toggle-favorite">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
           <input type="hidden" name="item" value="{{ item.name }}">
@@ -785,7 +785,7 @@
 
         <button type="button" class="organize-btn" data-organize-open data-item="{{ item.name }}" data-category="{{ cat.name }}" data-type="{{ item.type or '' }}" title="Move or categorize {{ item.name }}" aria-label="Move or categorize {{ item.name }}">⋯</button>
 
-        <form class="delete-form" method="post" action="/groceries/delete-item">
+        <form class="delete-form" method="post" action="/groceries/delete-item" data-list-mutation="delete-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
           <input type="hidden" name="item"     value="{{ item.name }}">
@@ -863,6 +863,7 @@
 </dialog>
 <script src="{{ url_for('static', filename='list-groups.js') }}" defer></script>
 <script src="{{ url_for('static', filename='list-lookups.js') }}" defer></script>
+<script src="{{ url_for('static', filename='list-mutations.js') }}" defer></script>
 
 </body>
 </html>
