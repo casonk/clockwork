@@ -559,6 +559,8 @@ def test_get_shopping_shows_items(client):
     assert b'data-lookup-kind="shopping"' in resp.data
     assert b'data-lookup-query="T-Shirt"' in resp.data
     assert b"list-lookups.js" in resp.data
+    assert b"list-mutations.js" in resp.data
+    assert b'data-list-mutation="toggle-item"' in resp.data
 
 
 def test_list_lookup_endpoint_returns_adapter_candidates(client, monkeypatch):

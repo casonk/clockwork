@@ -437,7 +437,7 @@
     </form>
     <div>
       <h1>🛍️ Shopping</h1>
-      <div class="subtitle">
+      <div class="subtitle" data-list-summary>
         {% if total == 0 %}No items yet{% else %}{{ owned_count }} / {{ total }} owned{% endif %}
       </div>
     </div>
@@ -600,7 +600,7 @@
 
 {% if total > 0 %}
 <div class="progress-bar">
-  <div class="progress-fill" style="width: {{ (owned_count / total * 100) | int }}%"></div>
+  <div class="progress-fill" data-list-progress style="width: {{ (owned_count / total * 100) | int }}%"></div>
 </div>
 {% endif %}
 
@@ -617,7 +617,7 @@
 {% endif %}
 {% endwith %}
 
-<main data-list-groups="shopping" data-total="{{ total }}">
+<main data-list-groups="shopping" data-list-api="/api/shopping" data-list-kind="shopping" data-status-field="owned" data-total="{{ total }}">
   <div class="list-filters">
     <label class="needed-filter" for="wanted-only"><input id="wanted-only" data-needed-only type="checkbox"> 🛍 Wanted only ({{ total - owned_count }})</label>
     <div class="category-selectors">
@@ -664,8 +664,8 @@
       </summary>
       <div class="items">
       {% for item in group['items'] %}
-      <div class="item" data-search-item="{{ item.name }} {{ item.type or '' }}" data-needed="{{ 'false' if item.owned else 'true' }}" data-auto-lookup data-lookup-kind="shopping" data-lookup-query="{{ item.name }}">
-        <form class="check-form" method="post" action="/shopping/toggle-item">
+      <div class="item" data-list-mutation-row data-category="{{ cat.name }}" data-item="{{ item.name }}" data-status="{{ 'true' if item.owned else 'false' }}" data-search-item="{{ item.name }} {{ item.type or '' }}" data-needed="{{ 'false' if item.owned else 'true' }}" data-auto-lookup data-lookup-kind="shopping" data-lookup-query="{{ item.name }}">
+        <form class="check-form" method="post" action="/shopping/toggle-item" data-list-mutation="toggle-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
           <input type="hidden" name="item"     value="{{ item.name }}">
@@ -685,7 +685,7 @@
 
         <button type="button" class="organize-btn" data-organize-open data-item="{{ item.name }}" data-category="{{ cat.name }}" data-type="{{ item.type or '' }}" title="Move or categorize {{ item.name }}" aria-label="Move or categorize {{ item.name }}">⋯</button>
 
-        <form class="delete-form" method="post" action="/shopping/delete-item">
+        <form class="delete-form" method="post" action="/shopping/delete-item" data-list-mutation="delete-item">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="category" value="{{ cat.name }}">
           <input type="hidden" name="item"     value="{{ item.name }}">
@@ -763,6 +763,7 @@
 </dialog>
 <script src="{{ url_for('static', filename='list-groups.js') }}" defer></script>
 <script src="{{ url_for('static', filename='list-lookups.js') }}" defer></script>
+<script src="{{ url_for('static', filename='list-mutations.js') }}" defer></script>
 
 </body>
 </html>

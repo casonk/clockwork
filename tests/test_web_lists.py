@@ -1185,6 +1185,65 @@ def test_existing_list_api_add_toggle_delete_item(client, api_path, category, it
     assert delete_resp.get_json()["ok"] is True
 
 
+def test_grocery_api_toggles_favorite_and_returns_canonical_list(client):
+    csrf = _csrf(client, "/api/groceries")
+    added = client.post(
+        "/api/groceries/add-item",
+        json={"category": "Produce", "item": "Fennel"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert added.status_code == 200
+
+    response = client.post(
+        "/api/groceries/toggle-favorite",
+        json={"category": "Produce", "item": "Fennel"},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    category = next(
+        item for item in response.get_json()["data"]["categories"] if item["name"] == "Produce"
+    )
+    assert next(item for item in category["items"] if item["name"] == "Fennel")["favorite"]
+
+
+def test_list_mutation_benchmark_is_isolated_and_nonce_visible(client):
+    headers = {"Origin": "http://localhost"}
+    nonce = "clockwork-benchmark-12345678"
+
+    response = client.post("/api/benchmark/list-mutation", json={"nonce": nonce}, headers=headers)
+
+    assert response.status_code == 202
+    assert response.get_json()["item"] == {"name": nonce, "done": True}
+    visible = client.get(f"/api/benchmark/list-mutation/{nonce}")
+    assert visible.status_code == 200
+    assert visible.get_json()["item"]["name"] == nonce
+    assert (
+        client.post(
+            "/api/benchmark/list-mutation", json={"nonce": "short"}, headers=headers
+        ).status_code
+        == 400
+    )
+
+
+def test_simple_list_pages_progressively_enhance_common_mutations(client):
+    csrf = _csrf(client, "/api/watch")
+    assert (
+        client.post(
+            "/api/watch/add-item",
+            json={"category": "Movies", "title": "Latency Fixture"},
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+    page = client.get("/to-watch").get_data(as_text=True)
+
+    assert 'data-list-api="/api/watch"' in page
+    assert 'data-list-mutation="toggle-item"' in page
+    assert 'data-list-mutation="delete-item"' in page
+    assert "list-mutations.js" in page
+
+
 def test_watch_check_get_describes_endpoint(client, tmp_path, monkeypatch):
     monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
     monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [tmp_path / "missing"])

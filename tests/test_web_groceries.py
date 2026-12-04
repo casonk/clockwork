@@ -645,6 +645,9 @@ def test_get_groceries_shows_items(client):
     assert b'data-lookup-kind="groceries"' in resp.data
     assert b'data-lookup-query="Eggs"' in resp.data
     assert b"list-lookups.js" in resp.data
+    assert b"list-mutations.js" in resp.data
+    assert b'data-list-mutation="toggle-item"' in resp.data
+    assert b'data-list-mutation="toggle-favorite"' in resp.data
 
 
 def test_get_groceries_offers_needed_only_filter(client):

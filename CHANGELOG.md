@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Grocery, shopping, and shared personal-list toggle/delete controls now reconcile the canonical JSON response in
+  place instead of navigating and rebuilding the whole page; grocery favorites use the same path. A safe synthetic
+  nonce endpoint lets Tachometer measure request-to-visible-state latency without touching owner lists.
 - The watch-library organize/catalog timer runs every 2 minutes (was 5).
 - Scan more often: the watch-library organize/catalog timer runs every 5 minutes (was 30) and the Magneto
   notify/filing timer every minute (was 5), so a finished download shows up in the library sooner.

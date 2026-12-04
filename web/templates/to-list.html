@@ -190,7 +190,7 @@
   <div class="header-left">
     <div>
       <h1>{{ cfg.icon }} {{ cfg.title }}</h1>
-      <div class="subtitle">
+      <div class="subtitle" data-list-summary>
         {% if total == 0 %}No items yet{% else %}{{ done_count }} {{ cfg.done_label }} · {{ todo_count }} {{ cfg.todo_label }}{% endif %}
       </div>
     </div>
@@ -232,7 +232,7 @@
   </div>
 </header>
 <div class="progress-bar">
-  <div class="progress-fill" style="width:{% if total %}{{ (done_count / total * 100)|round|int }}{% else %}0{% endif %}%"></div>
+  <div class="progress-fill" data-list-progress style="width:{% if total %}{{ (done_count / total * 100)|round|int }}{% else %}0{% endif %}%"></div>
 </div>
 {% if cfg.key in ("read", "listen") %}<div id="media-status" style="max-width:760px; margin:8px auto 0; padding:0 14px; color:var(--muted); font-size:12px">Checking local files…</div>{% endif %}
 
@@ -246,7 +246,7 @@
   {% endif %}
 {% endwith %}
 
-<main>
+<main data-list-api="/api/{{ cfg.key }}" data-list-kind="simple" data-status-field="{{ cfg.status }}" data-todo-label="{{ cfg.todo_label }}" data-done-label="{{ cfg.done_label }}">
   <div class="backup-row">
     <span class="backup-label">Restore</span>
     {% for slot in ["hot", "cold", "archive"] %}
@@ -325,8 +325,8 @@
           {% endif %}
           {% set find_torrent = cfg.key == "watch" %}
           {% set find_media = cfg.key in ("read", "listen") and not item[cfg.status] %}
-          <div class="item" data-group="{{ grp }}"{% if cfg.key == "invest" and invest_anchors.get(cat.name ~ "|" ~ value) %} id="{{ invest_anchors[cat.name ~ "|" ~ value] }}"{% endif %}{% if cfg.key in ("watch", "read", "listen") %} data-title="{{ value }}" data-year="{{ item.year or '' }}" data-category="{{ cat.name }}"{% if cfg.key == "watch" %} data-release-title="{{ item.release_title or '' }}"{% endif %}{% elif cfg.key == "invest" %} data-invest-anchor="item:{{ cat.name }}:{{ value }}"{% endif %}{% if cfg.key in ("watch", "listen") %} data-auto-lookup data-needed="{{ 'false' if item[cfg.status] else 'true' }}" data-lookup-kind="{{ 'movies' if cfg.key == 'watch' else 'music' }}" data-lookup-query="{{ value }}{% if item.year %} {{ item.year }}{% endif %}"{% endif %}>
-            <form method="post" action="/{{ cfg.page }}/toggle-item">
+          <div class="item" data-group="{{ grp }}" data-list-mutation-row data-category="{{ cat.name }}" data-item="{{ value }}" data-status="{{ 'true' if item[cfg.status] else 'false' }}"{% if cfg.key == "invest" and invest_anchors.get(cat.name ~ "|" ~ value) %} id="{{ invest_anchors[cat.name ~ "|" ~ value] }}"{% endif %}{% if cfg.key in ("watch", "read", "listen") %} data-title="{{ value }}" data-year="{{ item.year or '' }}" data-category="{{ cat.name }}"{% if cfg.key == "watch" %} data-release-title="{{ item.release_title or '' }}"{% endif %}{% elif cfg.key == "invest" %} data-invest-anchor="item:{{ cat.name }}:{{ value }}"{% endif %}{% if cfg.key in ("watch", "listen") %} data-auto-lookup data-needed="{{ 'false' if item[cfg.status] else 'true' }}" data-lookup-kind="{{ 'movies' if cfg.key == 'watch' else 'music' }}" data-lookup-query="{{ value }}{% if item.year %} {{ item.year }}{% endif %}"{% endif %}>
+            <form method="post" action="/{{ cfg.page }}/toggle-item" data-list-mutation="toggle-item">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="category" value="{{ cat.name }}">
               <input type="hidden" name="item" value="{{ value }}">
@@ -448,7 +448,7 @@
                       data-title="{{ value }}" data-year="{{ item.year or '' }}"
                       data-category="{{ cat.name }}">🔍</button>
             {% endif %}
-            <form method="post" action="/{{ cfg.page }}/delete-item">
+            <form method="post" action="/{{ cfg.page }}/delete-item" data-list-mutation="delete-item">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="category" value="{{ cat.name }}">
               <input type="hidden" name="item" value="{{ value }}">
@@ -1186,5 +1186,6 @@
 </script>
 {% endif %}
 {% if cfg.key in ("watch", "listen") %}<script src="{{ url_for('static', filename='list-lookups.js') }}" defer></script>{% endif %}
+<script src="{{ url_for('static', filename='list-mutations.js') }}" defer></script>
 </body>
 </html>
