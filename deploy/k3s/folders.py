@@ -25,5 +25,6 @@ for name, value in (
     ("CACHE", settings.cache),
     ("WORK", settings.work),
     ("MODELS", settings.models),
+    ("OVERFLOW", settings.overflow or ""),
 ):
     print(f"{name}={shlex.quote(str(value))}")

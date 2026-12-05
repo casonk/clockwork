@@ -59,6 +59,8 @@ FORWARDED = tuple(
         "DENOISE",
         "WORK_MIN_FREE_GB",
         "WATCH_DUTY",
+        "MIN_FREE_GB",
+        "OVERFLOW_MIN_FREE_GB",
     )
 ) + ("CLOCKWORK_LIBRARY_PLAYBACK_TIMEOUT",)
 # The first pull of the image (several GiB) happens inside this window.
@@ -87,6 +89,12 @@ class Settings:
     paused: Path
     playback: Path
     forwarded: tuple[tuple[str, str], ...] = ()
+    overflow: Path | None = None
+
+    @property
+    def mounted_overflow(self) -> Path | None:
+        """The overflow folder, when it is there to mount."""
+        return self.overflow if self.overflow and self.overflow.is_dir() else None
 
     @property
     def output(self) -> Path:
@@ -142,6 +150,11 @@ def load_settings(root: Path | None = None, environ: Mapping[str, str] | None = 
         paused=path("CLOCKWORK_UPSCALE_PAUSED_FILE", cache / "upscale-paused"),
         playback=path("CLOCKWORK_LIBRARY_PLAYBACK_FILE", cache / "library-playback"),
         forwarded=tuple((name, env[name]) for name in FORWARDED if env.get(name)),
+        overflow=(
+            Path(env["CLOCKWORK_UPSCALE_OVERFLOW_DIR"]).expanduser()
+            if env.get("CLOCKWORK_UPSCALE_OVERFLOW_DIR")
+            else None
+        ),
     )
     for name in ("work", "models", "status", "pause", "paused", "playback"):
         value = getattr(settings, name)
@@ -191,7 +204,10 @@ def folder_problems(
     except ConfigError as exc:
         return [str(exc)]
     problems = []
-    for folder in (settings.output, settings.cache, settings.work, settings.models):
+    folders = [settings.output, settings.cache, settings.work, settings.models]
+    if settings.overflow:
+        folders.append(settings.overflow)
+    for folder in folders:
         if not folder.is_dir():
             problems.append(f"missing folder: {folder}")
             continue
@@ -208,12 +224,15 @@ def folder_problems(
 
 def _volumes(settings: Settings) -> list[tuple[str, Path, bool]]:
     """(name, host folder, read only), parents before the folders mounted inside them."""
-    return [
+    volumes = [
         ("library", settings.root, True),
         ("output", settings.output, False),
         ("cache", settings.cache, False),
         ("models", settings.models, True),
     ]
+    if settings.mounted_overflow:
+        volumes.append(("overflow", settings.mounted_overflow, False))
+    return volumes
 
 
 def render_volumes(settings: Settings, node: str) -> dict[str, Any]:
@@ -292,6 +311,11 @@ def job_manifest(
         "CLOCKWORK_LIBRARY_PLAYBACK_FILE": str(settings.playback),
         "CLOCKWORK_UPSCALE_PRIORITY": str(settings.priority),
         **dict(settings.forwarded),
+        **(
+            {"CLOCKWORK_UPSCALE_OVERFLOW_DIR": str(settings.mounted_overflow)}
+            if settings.mounted_overflow
+            else {}
+        ),
         **env,
     }
     security: dict[str, Any] = {
@@ -548,6 +572,7 @@ def render_one(
     settings = settings or load_settings(root)
     if not upscale.has_room(root, job, min_free_gb):
         return ecu.REQUEUED
+    job = upscale.place(root, job, min_free_gb) or job
     if upscale.needs_scratch(job) and not upscale.has_scratch_room(
         settings.work, job, completed_bytes=upscale.chunk_bytes(job)
     ):

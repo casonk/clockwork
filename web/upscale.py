@@ -115,6 +115,14 @@ PLAYBACK_FILE = Path(
 ).expanduser()
 PLAYBACK_TIMEOUT_SECONDS = float(os.environ.get("CLOCKWORK_LIBRARY_PLAYBACK_TIMEOUT", "45"))
 MIN_FREE_GB = float(os.environ.get("CLOCKWORK_UPSCALE_MIN_FREE_GB", "1000"))
+# A folder on a second disk that takes new renders once the library disk is at its floor.
+# Empty: no overflow. It must exist; nothing creates it, so an unmounted disk is not filled in.
+OVERFLOW_DIR = (
+    Path(os.environ["CLOCKWORK_UPSCALE_OVERFLOW_DIR"]).expanduser()
+    if os.environ.get("CLOCKWORK_UPSCALE_OVERFLOW_DIR")
+    else None
+)
+OVERFLOW_MIN_FREE_GB = float(os.environ.get("CLOCKWORK_UPSCALE_OVERFLOW_MIN_FREE_GB", "500"))
 SERVICE = "clockwork-upscale"
 
 ANIMATION_MODEL = "realesr-animevideov3.pth"
@@ -159,6 +167,8 @@ class Job:
     # A background render stops here: the read-ahead cache a viewer needs before the
     # rest can be rendered while they watch. 0 renders the whole video.
     head_s: float = 0.0
+    # The overflow folder, when this render's new files go there (see ``place``).
+    store: Path | None = None
 
     @property
     def key(self) -> str:
@@ -296,29 +306,52 @@ def _within(path: Path, root: Path) -> bool:
         return False
 
 
-def prepare_chunk_dir(output: Path, work_root: Path = WORK_DIR, *, library: bool = False) -> Path:
+def in_overflow(output: Path) -> bool:
+    """Whether the chunks of ``output`` are kept on the overflow disk, mounted or not."""
+    pointer = chunk_dir(output)
+    if OVERFLOW_DIR is None or not pointer.is_symlink():
+        return False
+    return Path(os.readlink(pointer)).parent == OVERFLOW_DIR
+
+
+def _move_chunks(directory: Path, target: Path) -> None:
+    """Move library chunks to ``target`` and leave a link, so the library disk stops growing."""
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(directory, target)
+    old = directory.with_name(directory.name + ".moved")
+    shutil.rmtree(old, ignore_errors=True)
+    directory.rename(old)
+    directory.symlink_to(target, target_is_directory=True)
+    shutil.rmtree(old)
+
+
+def prepare_chunk_dir(
+    output: Path, work_root: Path = WORK_DIR, *, library: bool = False, store: Path | None = None
+) -> Path:
     """Return the resumable chunk directory, placing new work on scratch storage.
 
     A library-side symlink lets the web process find partial renders without
     knowing the worker's scratch configuration. A real legacy ``*.chunks``
     directory remains usable until that interrupted render finishes. ``library``
     puts new chunks beside the output instead: read-ahead caches are kept for every
-    video, far more than scratch storage holds.
+    video, far more than scratch storage holds. ``store`` puts them on the overflow disk.
     """
     pointer = chunk_dir(output)
     if pointer.is_symlink():
-        if pointer.is_dir() and _within(pointer.resolve(), work_root):
+        if pointer.is_dir() and (_within(pointer.resolve(), work_root) or in_overflow(output)):
             return pointer
         pointer.unlink(missing_ok=True)
     elif pointer.is_dir():
+        if store is not None:
+            _move_chunks(pointer, scratch_chunk_dir(output, store))
         return pointer
     elif pointer.exists():
         pointer.unlink()
 
-    if library:
+    if library and store is None:
         pointer.mkdir(parents=True, exist_ok=True)
         return pointer
-    target = scratch_chunk_dir(output, work_root)
+    target = scratch_chunk_dir(output, store if library else work_root)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     pointer.parent.mkdir(parents=True, exist_ok=True)
     pointer.symlink_to(target, target_is_directory=True)
@@ -339,7 +372,7 @@ def remove_chunk_dir(directory: Path, work_root: Path = WORK_DIR) -> None:
     if directory.is_symlink():
         target = directory.resolve(strict=False)
         directory.unlink(missing_ok=True)
-        if _within(target, work_root):
+        if _within(target, work_root) or (OVERFLOW_DIR and _within(target, OVERFLOW_DIR)):
             shutil.rmtree(target, ignore_errors=True)
         return
     shutil.rmtree(directory, ignore_errors=True)
@@ -819,8 +852,34 @@ def existing_ancestor(path: Path) -> Path:
     return path
 
 
+def place(root: Path, job: Job, min_free_gb: float = MIN_FREE_GB, free=free_bytes) -> Job | None:
+    """``job`` with the disk its new files go to, or None when neither disk has room.
+
+    The library disk comes first, down to its floor; the overflow disk takes what
+    no longer fits, down to its own. Chunks begun in the library follow it to the
+    overflow disk; chunks already there stay there.
+    """
+
+    def room(disk: Path, floor_gb: float) -> bool:
+        return free(disk) - job.estimated_bytes > floor_gb * 1024**3
+
+    library = room(root, min_free_gb)
+    overflow = (
+        OVERFLOW_DIR is not None
+        and OVERFLOW_DIR.is_dir()
+        and room(OVERFLOW_DIR, OVERFLOW_MIN_FREE_GB)
+    )
+    if in_overflow(job.output):
+        if not overflow:
+            return None
+        return replace(job, store=OVERFLOW_DIR if job.head_s or not library else None)
+    if library:
+        return replace(job, store=None)
+    return replace(job, store=OVERFLOW_DIR) if overflow else None
+
+
 def has_room(root: Path, job: Job, min_free_gb: float = MIN_FREE_GB, free=free_bytes) -> bool:
-    return free(root) - job.estimated_bytes > min_free_gb * 1024**3
+    return place(root, job, min_free_gb, free) is not None
 
 
 def has_scratch_room(
@@ -849,7 +908,7 @@ def needs_scratch(job: Job) -> bool:
     """Real chunk directories finish in place and read-ahead caches stay in the library;
     other new work uses scratch."""
     directory = chunk_dir(job.output)
-    if job.head_s and not directory.is_symlink():
+    if in_overflow(job.output) or (job.head_s and not directory.is_symlink()):
         return False
     return not (directory.is_dir() and not directory.is_symlink())
 
@@ -1299,6 +1358,22 @@ class Throttle:
         self.rest(worked_seconds)
 
 
+def finished_path(job: Job) -> Path:
+    """Where the finished render is written: the library, or the overflow disk."""
+    if job.store is None:
+        return job.output
+    return scratch_chunk_dir(job.output, job.store).with_suffix(".mkv")
+
+
+def link_output(stored: Path, output: Path) -> None:
+    """Make a render kept on the overflow disk appear at its library path."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    pointer = output.with_name(output.name + ".link")
+    pointer.unlink(missing_ok=True)
+    pointer.symlink_to(stored)
+    pointer.replace(output)
+
+
 class Renderer:
     """Runs frames through a Real-ESRGAN model on the GPU. Needs torch and spandrel."""
 
@@ -1366,7 +1441,9 @@ class Renderer:
         else:
             out_w, out_h = output_size(width, height, job.target_height)
             rate = source_rate
-        directory = prepare_chunk_dir(job.output, self.work_root, library=bool(job.head_s))
+        directory = prepare_chunk_dir(
+            job.output, self.work_root, library=bool(job.head_s), store=job.store
+        )
         # ``rate``, chunk frames and ``done`` count output frames.
         manifest = load_manifest(directory, job, rate)
         save_manifest(directory, manifest)
@@ -1385,7 +1462,7 @@ class Renderer:
         fps = None
         try:
             while True:
-                if directory.is_symlink() and not has_scratch_room(
+                if _within(directory.resolve(), self.work_root) and not has_scratch_room(
                     self.work_root, job, completed_bytes=chunk_bytes(job)
                 ):
                     raise YieldToRequest
@@ -1442,7 +1519,8 @@ class Renderer:
                 raise RuntimeError("no frames decoded")
             if self.yield_requested(job):
                 raise YieldToRequest
-            partial = job.output.with_name(job.output.name + ".part")
+            final = finished_path(job)
+            partial = final.with_name(final.name + ".part")
             try:
                 joined = run_join(
                     join_command(
@@ -1458,7 +1536,9 @@ class Renderer:
             if joined != 0:
                 partial.unlink(missing_ok=True)
                 raise RuntimeError("ffmpeg join failed")
-            partial.replace(job.output)
+            partial.replace(final)
+            if final != job.output:
+                link_output(final, job.output)
             remove_chunk_dir(directory, self.work_root)
         finally:
             if decoder.poll() is None:
@@ -1729,6 +1809,7 @@ def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
         return 0
     if not has_room(root, job, min_free_gb):
         return ecu.REQUEUED
+    job = place(root, job, min_free_gb) or job
     if needs_scratch(job) and not has_scratch_room(WORK_DIR, job, completed_bytes=chunk_bytes(job)):
         return ecu.REQUEUED
 
@@ -1842,6 +1923,7 @@ def job_to_spec(job: Job, queued: int) -> str:
             "source": str(job.source),
             "output": str(job.output),
             "input": str(job.input) if job.input else None,
+            "store": str(job.store) if job.store else None,
             "queued": queued,
         }
     )
@@ -1851,8 +1933,9 @@ def job_from_spec(text: str) -> tuple[Job, int]:
     spec = json.loads(text)
     queued = int(spec.pop("queued", 0))
     spec["source"], spec["output"] = Path(spec["source"]), Path(spec["output"])
-    if spec.get("input"):
-        spec["input"] = Path(spec["input"])
+    for name in ("input", "store"):
+        if spec.get(name):
+            spec[name] = Path(spec[name])
     return Job(**spec), queued
 
 
@@ -1893,7 +1976,10 @@ def confinement_problems(
         next(root.iterdir(), None)
     except OSError as exc:
         problems.append(f"the library cannot be read: {exc}")
-    for folder, writable in ((root, False), (root / UPSCALED_DIR, True), (WORK_DIR, True)):
+    folders = [(root, False), (root / UPSCALED_DIR, True), (WORK_DIR, True)]
+    if environ.get("CLOCKWORK_UPSCALE_OVERFLOW_DIR"):
+        folders.append((Path(environ["CLOCKWORK_UPSCALE_OVERFLOW_DIR"]), True))
+    for folder, writable in folders:
         probe = folder / f".selftest-{os.getpid()}"
         try:
             probe.touch(exist_ok=False)
@@ -2076,6 +2162,9 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
     if forgiven:
         print(f"forgave {forgiven} failure(s) caused by an unusable GPU", file=sys.stderr)
     cleanup_scratch()
+    # Only with the library there to say what is still referenced.
+    if OVERFLOW_DIR is not None and (root / UPSCALED_DIR).is_dir():
+        cleanup_scratch(OVERFLOW_DIR)
     # When each render last started waiting without saving anything, for ECU escalation.
     waiting_since: dict[str, float] = {}
     while not stopping.is_set():
@@ -2097,6 +2186,9 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
         base = {"state": "idle", "queued": len(jobs), "finished": finished}
         base["free_gb"] = round(free_bytes(root) / 1024**3)
         base["min_free_gb"] = min_free_gb
+        if OVERFLOW_DIR is not None and OVERFLOW_DIR.is_dir():
+            base["overflow_free_gb"] = round(free_bytes(OVERFLOW_DIR) / 1024**3)
+            base["overflow_min_free_gb"] = OVERFLOW_MIN_FREE_GB
         base["scratch_free_gb"] = round(free_bytes(existing_ancestor(WORK_DIR)) / 1024**3)
         base["scratch_min_free_gb"] = WORK_MIN_FREE_GB
         if not jobs:
@@ -2106,6 +2198,9 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             wait_for_request(3600, stopping.is_set)
             continue
         job = jobs[0]
+        if not has_room(root, job, min_free_gb) and job.key not in load_priority():
+            # One disk may be full for this one and still have a place for another.
+            job = next((j for j in jobs if has_room(root, j, min_free_gb)), job)
         if not has_room(root, job, min_free_gb):
             write_status({**base, "state": "disk-floor", "next": job.title})
             if once:
