@@ -100,6 +100,35 @@ def probe_partial(path: Path) -> MediaInfo:
     )
 
 
+def partial_from(listing: Path, start: float, out_dir: Path) -> tuple[Path, float]:
+    """A copy of ``listing`` that begins at the chunk holding ``start``, and the seek into it.
+
+    ffmpeg reaches a late position in a long chunk list by reading everything before
+    it, which takes longer than a player waits.
+    """
+    entries: list[tuple[str, float]] = []
+    name = ""
+    for line in listing.read_text().splitlines():
+        if line.startswith("file '"):
+            name = line[len("file '") : -1]
+        elif line.startswith("duration ") and name:
+            entries.append((name, float(line.split()[1])))
+    first, before = 0, 0.0
+    # The 2 ms allows for durations summing a hair past the segment they end on.
+    while first + 1 < len(entries) and before + entries[first][1] <= start + 0.002:
+        before += entries[first][1]
+        first += 1
+    trimmed = out_dir / f"from_{first}.ffconcat"
+    trimmed.write_text(
+        "ffconcat version 1.0\n"
+        + "".join(
+            f"file '{listing.parent / name}'\nduration {length:.6f}\n"
+            for name, length in entries[first:]
+        )
+    )
+    return trimmed, max(start - before, 0.0)
+
+
 def probe_media(
     path: Path, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run
 ) -> MediaInfo:
@@ -313,8 +342,9 @@ def transcode_command(
         # A render in progress: video from its chunks, audio from the original,
         # cut where the rendered part ends (the original audio runs on).
         rendered = probe_partial(source).duration
+        chunks, offset = partial_from(source, start, out_dir)
         inputs = [
-            "-ss", str(start), "-f", "concat", "-safe", "0", "-i", str(source),
+            "-ss", f"{offset:.3f}", "-f", "concat", "-safe", "0", "-i", str(chunks),
             "-ss", str(start), "-i", partial_header(source)["audio"],
             "-map", "0:v:0", "-map", "1:a:0?", "-t", f"{max(rendered - start, 0.1):.3f}",
         ]  # fmt: skip

@@ -339,11 +339,28 @@ def test_a_render_in_progress_streams_its_chunks_with_the_original_audio(tmp_pat
 
     command = streaming.transcode_command(listing, tmp_path, 2, "h264_nvenc")
     inputs = [command[i + 1] for i, arg in enumerate(command) if arg == "-i"]
-    assert inputs == [str(listing), "/library/show.avi"]
+    trimmed = tmp_path / "from_1.ffconcat"  # segment 2 is 12 s in: the second chunk
+    assert inputs == [str(trimmed), "/library/show.avi"]
     assert command[command.index("-f") + 1] == "concat"
-    assert command.count("-ss") == 2 and command[command.index("-ss") + 1] == "12"
+    seeks = [command[i + 1] for i, arg in enumerate(command) if arg == "-ss"]
+    assert seeks == ["0.000", "12"]
     assert "1:a:0?" in command
     assert command[command.index("-t") + 1] == "24.000"  # audio stops where the render does
+
+
+@pytest.mark.parametrize(
+    ("start", "first", "offset"), [(0, 0, 0.0), (6, 0, 6.0), (30, 2, 6.0), (500, 3, 464.0)]
+)
+def test_a_late_seek_into_a_render_starts_at_its_chunk(tmp_path, start, first, offset):
+    listing = _partial(tmp_path, 4)
+    out = tmp_path / "session"
+    out.mkdir()
+
+    trimmed, seek = streaming.partial_from(listing, start, out)
+
+    files = [line for line in trimmed.read_text().splitlines() if line.startswith("file ")]
+    assert files[0] == f"file '{tmp_path / f'{first:06d}.mkv'}'" and len(files) == 4 - first
+    assert seek == pytest.approx(offset)
 
 
 def test_a_growing_render_keeps_its_session_and_learns_the_new_length(tmp_path):

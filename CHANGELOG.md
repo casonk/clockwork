@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Playing a render in progress no longer fails partway in: seeking starts at the right chunk instead of reading every chunk before it.
 - Background upscaling caches only the start of each video, sized from how fast it can be rendered while watched. 4K renders are made only on request.
 - Picking a half-made version in the player asks for the rest, which renders beside the stream (needs central-ecu with `ecu run --coexist`). Playback runs the whole video: the original, scaled to match, stands in where the render has not caught up.
 - The upscaler resumes only renders that saved something first: empty chunk folders no longer count as interrupted and no longer jump the queue.
