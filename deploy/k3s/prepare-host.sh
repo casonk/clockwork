@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # prepare-host.sh — check the GPU runtime and the arbiter setting, and label the folders the pod mounts. No sudo.
 #
-# The only change it makes: the clockwork cache folder gets the library's SELinux label so the pod can use it
+# The only change it makes: the clockwork cache folder (and the overflow folder, if set) gets the library's SELinux label so the pod can use it
 # (undo: restorecon -RF ~/.cache/clockwork). The library itself is checked, never relabelled.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,10 +32,15 @@ eval "$(python3 -I "$HERE/folders.py" "$REPO")"
 [ -d "$LIBRARY" ] || { echo "missing: $LIBRARY (is the volume mounted?)" >&2; exit 1; }
 mkdir -p "$OUTPUT" "$CACHE" "$WORK" "$MODELS"
 [ -f "$MODELS/realesr-general-x4v3.pth" ] || { echo "model weights are missing from $MODELS (see the README)" >&2; exit 1; }
+# Never created here: with its disk unmounted that would fill the disk underneath.
+[ -z "$OVERFLOW" ] || [ -d "$OVERFLOW" ] || { echo "missing overflow folder: $OVERFLOW (mount its disk, then mkdir it)" >&2; exit 1; }
 if command -v chcon >/dev/null 2>&1; then
   level="$(stat -c %C "$LIBRARY" | cut -d: -f4-)"
   case "$(stat -c %C "$LIBRARY")" in
-    *:container_file_t:*) chcon -R -t container_file_t -l "$level" "$CACHE" ;;
+    *:container_file_t:*)
+      chcon -R -t container_file_t -l "$level" "$CACHE"
+      [ -z "$OVERFLOW" ] || chcon -R -t container_file_t -l "$level" "$OVERFLOW"
+      ;;
   esac
 fi
 python3 "$REPO/web/upscale_pod.py" check-folders

@@ -16,7 +16,10 @@ check "namespace enforces the restricted pod security level" restricted \
   "$("$KUBECTL" get ns "$NS" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}' 2>/dev/null || true)"
 check "the no-network policy is present" clockwork-upscale-no-network \
   "$("$KUBECTL" -n "$NS" get ciliumnetworkpolicy clockwork-upscale-no-network -o jsonpath='{.metadata.name}' 2>/dev/null || true)"
-check "all four volumes are bound" "Bound Bound Bound Bound" \
+eval "$(python3 -I "$HERE/folders.py" "$HERE/../..")"
+wanted="Bound Bound Bound Bound"
+[ -z "$OVERFLOW" ] || wanted="$wanted Bound"
+check "all the volumes are bound" "$wanted" \
   "$("$KUBECTL" -n "$NS" get pvc -o jsonpath='{.items[*].status.phase}' 2>/dev/null || true)"
 [ "$fail" -eq 0 ] || exit 1
 "$HERE/verify-image.sh"

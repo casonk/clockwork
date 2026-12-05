@@ -85,6 +85,20 @@ def test_the_volumes_retain_the_folders_and_name_the_node(tmp_path):
     assert "node-a" in json.dumps(volumes)
 
 
+def test_an_overflow_folder_is_mounted_only_when_it_is_there(tmp_path):
+    folder = tmp_path / "second-disk"
+    settings = _settings(tmp_path, CLOCKWORK_UPSCALE_OVERFLOW_DIR=str(folder))
+    assert len(upscale_pod.render_volumes(settings, "node-a")["items"]) == 8
+    folder.mkdir()
+    manifest = upscale_pod.job_manifest("r", settings, ["render-job"], {}, level="", uid=1, gid=1)
+    container = manifest["spec"]["template"]["spec"]["containers"][0]
+    mounts = {m["name"]: m for m in container["volumeMounts"]}
+    assert mounts["overflow"]["mountPath"] == str(folder) and not mounts["overflow"]["readOnly"]
+    env = {item["name"]: item["value"] for item in container["env"]}
+    assert env["CLOCKWORK_UPSCALE_OVERFLOW_DIR"] == str(folder)
+    assert len(upscale_pod.render_volumes(settings, "node-a")["items"]) == 10
+
+
 def test_folder_problems_name_the_command_that_fixes_a_label(tmp_path):
     settings = _settings(tmp_path)
     for folder in (settings.output, settings.work, settings.models):

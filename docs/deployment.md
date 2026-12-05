@@ -38,6 +38,7 @@ the same exit statuses.
 |---|---|
 | the library, read-only except `.upscaled/` | the catalog, the repository, `config/` |
 | the model weights, read-only | any network, in or out |
+| the overflow folder, when `CLOCKWORK_UPSCALE_OVERFLOW_DIR` is set (nothing else on its disk) | |
 | the clockwork cache folder (status, pause files, chunks) | a Kubernetes API token, any capability, any secret |
 | the GPU, through the `nvidia` runtime class | |
 

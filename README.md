@@ -572,6 +572,12 @@ stream (`ecu run --coexist clockwork-stream`), and where it has not caught up th
 original plays, scaled to the same size. Playing anything else still pauses
 rendering. `CLOCKWORK_UPSCALE_READ_AHEAD=0` goes back to whole-video renders.
 
+**Overflow disk.** With `CLOCKWORK_UPSCALE_OVERFLOW_DIR` set to an existing folder on
+a second disk, renders that no longer fit above the library disk's floor go there,
+down to `CLOCKWORK_UPSCALE_OVERFLOW_MIN_FREE_GB` (500). The library holds links to
+them, so the player needs no setting. In k3s mode redeploy after setting it
+(`deploy/deploy.sh --mode k3s up`) so the pod mounts that folder.
+
 The browser also posts a playback heartbeat every 15 seconds. This covers
 direct-play files, which do not have an HLS `ffmpeg` process for the ECU to
 observe. A fresh heartbeat makes the worker yield after its current saved

@@ -1050,3 +1050,77 @@ def test_a_requested_render_of_the_video_being_watched_runs_beside_it(tmp_path, 
 def test_the_original_fills_in_at_the_render_size():
     command = streaming.transcode_command(Path("/v/a.mkv"), Path("/tmp/x"), 3, "libx264", fill=2160)
     assert "scale=-2:2160:flags=lanczos" in command[command.index("-vf") + 1]
+
+
+@pytest.fixture
+def disks(tmp_path, monkeypatch):
+    """The catalog with an overflow folder, and a settable free space for each disk."""
+    root, conn = _catalog(tmp_path)
+    overflow = tmp_path / "overflow"
+    overflow.mkdir()
+    monkeypatch.setattr(upscale, "OVERFLOW_DIR", overflow)
+    space = {root: 10_000.0, overflow: 10_000.0}
+
+    def free(path):
+        return int(space[path] * 1024**3)
+
+    job = next(j for j in upscale.plan_jobs(root, conn, read_ahead=True) if j.title == "Old")
+    return root, overflow, space, free, job
+
+
+def test_renders_overflow_only_once_the_library_disk_is_at_its_floor(disks):
+    root, overflow, space, free, job = disks
+    assert upscale.place(root, job, 1000, free).store is None
+    space[root] = 1000.0
+    assert upscale.place(root, job, 1000, free).store == overflow
+    space[overflow] = 500.0  # its own floor
+    assert upscale.place(root, job, 1000, free) is None
+
+
+def test_chunks_follow_a_full_library_to_the_overflow_disk_and_stay(disks, tmp_path):
+    root, overflow, space, free, job = disks
+    begun = upscale.prepare_chunk_dir(job.output, tmp_path / "work", library=True)
+    upscale.save_manifest(begun, {"chunks": [{"end_s": 12.0}]})
+    space[root] = 1000.0
+    placed = upscale.place(root, job, 1000, free)
+    assert placed.store == overflow
+
+    moved = upscale.prepare_chunk_dir(job.output, tmp_path / "work", library=True, store=overflow)
+
+    assert moved.is_symlink() and moved.resolve().parent == overflow
+    assert upscale.covered_seconds(job.output) == 12.0
+    assert [p.name for p in moved.parent.iterdir() if p.name.endswith(".moved")] == []
+    assert upscale.in_overflow(job.output) and not upscale.needs_scratch(job)
+    space[root] = 10_000.0
+    assert upscale.place(root, job, 1000, free).store == overflow
+    # A later run keeps those chunks where they are, whatever disk it was told.
+    again = upscale.prepare_chunk_dir(job.output, tmp_path / "work", library=True)
+    assert again.resolve() == moved.resolve()
+    upscale.remove_chunk_dir(again, tmp_path / "work")
+    assert list(overflow.iterdir()) == [] and not moved.exists()
+
+
+def test_an_unmounted_overflow_disk_keeps_its_links(disks, tmp_path):
+    root, overflow, _space, free, job = disks
+    upscale.prepare_chunk_dir(job.output, tmp_path / "work", library=True, store=overflow)
+    for child in overflow.iterdir():
+        child.rmdir()
+    overflow.rmdir()
+
+    assert upscale.place(root, job, 1000, free) is None  # skipped, not restarted
+    assert upscale.chunk_dir(job.output).is_symlink()
+
+
+def test_a_finished_render_on_the_overflow_disk_appears_in_the_library(disks):
+    root, overflow, space, free, job = disks
+    space[root] = 1000.0
+    whole = upscale.place(root, replace(job, head_s=0), 1000, free)
+    stored = upscale.finished_path(whole)
+    assert stored.parent == overflow and stored.suffix == ".mkv"
+    stored.write_bytes(b"video")
+
+    upscale.link_output(stored, whole.output)
+
+    assert whole.output.is_file() and whole.output.read_bytes() == b"video"
+    spec, _queued = upscale.job_from_spec(upscale.job_to_spec(whole, 1))
+    assert spec.store == overflow
