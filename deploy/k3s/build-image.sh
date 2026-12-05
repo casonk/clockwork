@@ -14,8 +14,8 @@ if [ -z "$CREW_CHIEF" ]; then
 fi
 [ -x "$CREW_CHIEF/deploy/k3s/push-image.sh" ] || { echo "cannot find crew-chief's push-image.sh; set CREW_CHIEF_DIR" >&2; exit 1; }
 IMAGE="localhost/clockwork-upscale:k3s"
-# Only the renderer and the two modules it imports: nothing else of the web app goes into the image.
-SOURCES=(web/upscale.py web/ecu.py web/media_library.py)
+# Only the renderer and the modules it imports: nothing else of the web app goes into the image.
+SOURCES=(web/upscale.py web/ecu.py web/media_library.py web/interpolate.py web/rife)
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 # The pod runs what is committed; the host runs whatever is in the checkout. If they differ, the two behave
 # differently (this once made two writers disagree about a file's format). Build only from committed code, or

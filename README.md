@@ -501,8 +501,8 @@ and link it yourself if it is the right video. Each lookup returns at most three
 briefly cached.
 
 weak-denoise twin (`CLOCKWORK_UPSCALE_DENOISE`, default 0.5) so film grain and
-skin texture survive. The queue runs lowest resolution first, newest downloads
-first within that.
+skin texture survive. The queue runs by title priority (see Frame rates; animation
+last), then lowest resolution first and newest downloads first.
 
 Renders are HEVC (BT.709) with the audio re-encoded to AAC, under the hidden
 `<watch>/.upscaled/` tree mirroring the library, so names and folders stay as
@@ -587,6 +587,32 @@ The `process` value should match the full Python executable path reported by
 `nvidia-smi` (the suffix shown works with the example Clockwork unit). After
 installing the config and environment settings, restart `clockwork-upscale`.
 
+### Frame rates
+
+The player's **Frame rate** menu can stream any video or rendered version at 15 fps, converted
+while you watch; nothing is stored. The choice is remembered in the browser.
+
+Higher rates are rendered ahead. Every video gets a 60 fps version in the background; 120 fps is
+made only when selected. **≋ Generate** in the player's Versions table queues either one next. `web/interpolate.py` generates the in-between frames with RIFE 4.25
+(vendored network in `web/rife/`, MIT) in a second pass over the finished AI version, or over the
+original when there is none yet. 120 fps stops at 1080p. NTSC sources keep the NTSC clock
+(23.976 to 59.94), and across a scene cut the nearer frame is repeated instead of blended. The
+results appear in the Quality menu as "≋ AI 1080p · 60 fps" and are never selected unasked.
+
+Each title has a render priority, shown on its player page with a viewing recommendation: high for
+action, adventure, sport and nature, normal for other live action, low for animation, which is
+rendered last. The priority orders the whole background queue, AI versions included, and a video's
+60 fps render follows its AI version. Background 60 fps needs the RIFE weights; without them only
+AI versions are planned. Interpolated renders
+share the upscaler's queue, chunking, resume, throttle and ECU lease.
+
+Measured on an RTX 3090 (2026-12-04), interpolating after upscaling costs 0.3-0.5 dB PSNR against
+upscaling interpolated frames and is far cheaper. The network alone makes about 113 in-between
+frames per second at 720x400, 55 at 1080p and 22 at 4K; decoding, copying and encoding make a real
+render several times slower, before the duty cycle. On live action it beat frame blending by 4-6 dB
+on held-out real frames. On the one animated clip, which holds drawings for several frames, simply
+repeating frames scored better, so expect little from cartoons.
+
 Measured on an RTX 3090: unthrottled, 360p animation runs about 85 fps (3x
 real time) and 1080p live action to 4K about 6 fps, at 300 W and over 90 C.
 With the defaults, 360p animation runs about 22 fps at roughly 150-180 W with
@@ -606,6 +632,9 @@ b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d  realesr-animev
 8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292  realesr-general-x4v3.pth
 1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca  realesr-general-wdn-x4v3.pth
 SUMS
+# Only for 60 and 120 fps versions (RIFE 4.25):
+curl -LO https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.pkl
+sha256sum flownet_v4.25.pkl  # compare with REFS-PUBLIC.md
 ```
 
 All settings are environment variables, documented with their defaults in

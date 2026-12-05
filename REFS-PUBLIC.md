@@ -18,6 +18,7 @@
 - https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html - systemd timer reference
 - https://man7.org/linux/man-pages/man5/crontab.5.html - cron syntax reference used by the cron renderer
 - https://flask.palletsprojects.com/ - Flask documentation for the local web UI
+- RIFE interpolation: network from https://github.com/HolyWu/vs-rife (MIT), after https://github.com/hzwer/Practical-RIFE ; weights https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.pkl , sha256 `6615790efd627772917205db291f51cd392528a157ecbb2ecaeec3bff8eb6de2`
 
 ## Notes
 

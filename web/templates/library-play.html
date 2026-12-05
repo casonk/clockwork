@@ -23,7 +23,7 @@
   .versions td { padding:6px 8px; vertical-align:middle; }
   .versions form { display:inline; }
 </style>
-{% if not direct or qualities|length > 1 %}
+{% if not direct or qualities|length > 1 or frame_rates %}
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js" integrity="sha384-V5ruNBgmYcC3SJRUQeNykAAAgde5gOFq/Hu0CZj7bygDP0yRIhkvX8+w0u/7mRvr" crossorigin="anonymous"></script>
 {% endif %}
 {% endblock %}
@@ -67,6 +67,14 @@
       {% for q in qualities %}<option value="{{ q.name }}">{{ q.label }}{% if q.kbps and q.name != "original" %} · ~{{ "%.1f"|format(q.kbps / 1000) }} Mb/s{% endif %}</option>{% endfor %}
     </select>
   </label>
+  {% if frame_rates %}
+  <label class="small muted" style="display:inline-flex; gap:6px; align-items:center">Frame rate
+    <select id="frame-rate">
+      <option value="">Source</option>
+      {% for rate in frame_rates %}<option value="{{ rate }}">{{ rate }} fps</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <span id="mode-badge" class="badge kind"
         data-converted="streaming: {{ media.video_codec or 'video' }}{% if media.pixel_format and '10' in media.pixel_format %} 10-bit{% endif %} → h264"
         title="Converted to H.264/AAC on the server while you watch"></span>
@@ -81,6 +89,12 @@
 </div>
 <div class="panel" id="versions" style="margin-top:12px">
   <div class="small muted" style="margin-bottom:6px">Versions</div>
+  {% if advice %}
+  <div class="small" id="advice" style="margin-bottom:8px">
+    <span class="badge kind" title="Place in the background render queue: high first, low last">render priority: {{ advice.name }}</span>
+    <b>Recommendation:</b> {{ advice.advice }}
+  </div>
+  {% endif %}
   <table class="versions small">
     <tr>
       <td><b>Original</b></td>
@@ -122,6 +136,27 @@
       </form></td>
       {% endif %}
     </tr>
+    {% for s in smooth %}
+    <tr>
+      <td><b>≋ {{ s.fps }} fps</b></td>
+      <td>{{ s.label }}</td>
+      {% if s.state == "ready" %}
+      <td><span class="badge quality">ready</span></td>
+      <td><button class="btn" type="button" data-watch="{{ s.variant }}">▶ Watch</button></td>
+      {% else %}
+      <td>{% if s.state == "rendering" %}<span class="badge kind">rendering{% if s.percent is not none %} {{ s.percent }}%{% endif %}</span>
+          {% if s.cooling %}<span class="muted">paused to cool down</span>{% elif s.eta %}<span class="muted">about {{ s.eta }} left</span>{% endif %}
+        {% elif s.state == "queued" %}<span class="badge kind">queued{% if s.position == 0 %}, next{% else %}, #{{ s.position + 1 }}{% endif %}</span>
+        {% elif s.state == "failed" %}<span class="badge warn" title="{{ s.reason }}">last attempt failed</span>
+        {% else %}<span class="muted">motion-interpolated, {% if s.fps == 60 %}waiting its turn in the background queue{% else %}made only when you select it{% endif %}</span>{% endif %}</td>
+      <td>{% if s.partial_clock %}<button class="btn" type="button" data-watch="{{ s.variant }}">▶ Watch first {{ s.partial_clock }}</button>{% endif %}
+        {% if s.state in ("none", "failed") %}<form method="post" action="{{ url_for('library_pages.request_frame_rate', rel=info.rel, fps=s.fps) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn" type="submit" title="Render this one before the rest of the library (throttled, can take hours)">{% if s.state == "failed" %}↻ Retry{% else %}≋ Generate{% endif %}</button>
+      </form>{% endif %}</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
   </table>
 </div>
 <script>
@@ -130,6 +165,8 @@
   const stage = document.getElementById("stage");
   const status = document.getElementById("stream-status");
   const select = document.getElementById("quality");
+  const frameRate = document.getElementById("frame-rate");
+  const frameRateKey = "clockwork-library-frame-rate";
   const badge = document.getElementById("mode-badge");
   const storageKey = "clockwork-library-quality";
   const autoplayKey = "clockwork-library-autoplay";
@@ -235,7 +272,8 @@
     video.autoplay = startPlayback;
     if (hls) { hls.destroy(); hls = null; }
     show("");
-    if (quality === "original" && directSrc) {
+    const fps = frameRate ? frameRate.value : "";
+    if (quality === "original" && directSrc && !fps) {
       badge.textContent = "direct play";
       badge.className = "badge quality";
       video.src = directSrc;
@@ -243,15 +281,19 @@
       resumeAt(time, playing, startPlayback);
       return;
     }
-    const ai = quality.indexOf("ai-") === 0;
-    badge.textContent = ai
-      ? "✨ AI super-resolution (experimental)"
-      : quality === "original" ? badge.dataset.converted : "streaming at " + quality;
+    const smooth = /fps$/.test(quality);
+    const ai = !smooth && quality.indexOf("ai-") === 0;
+    const rendered = ai || smooth;
+    badge.textContent = (smooth
+      ? "≋ motion-interpolated (experimental)"
+      : ai ? "✨ AI super-resolution (experimental)"
+      : quality === "original" ? badge.dataset.converted : "streaming at " + quality)
+      + (fps ? " · " + fps + " fps" : "");
     badge.className = "badge kind";
-    // AI renders stream at their own full resolution through the same converter.
-    const source = ai
+    // Rendered versions stream at their own full resolution through the same converter.
+    const source = (rendered
       ? hlsBase + "?q=original&v=" + encodeURIComponent(quality)
-      : hlsBase + "?q=" + encodeURIComponent(quality);
+      : hlsBase + "?q=" + encodeURIComponent(quality)) + (fps ? "&f=" + fps : "");
     // Prefer hls.js wherever Media Source Extensions exist: it handles seeking into
     // segments that are still being converted. Native HLS (older iOS) is the fallback.
     if (!window.Hls || !window.Hls.isSupported()) {
@@ -562,6 +604,17 @@
     remember(select.value);
     load(select.value);
   });
+
+  if (frameRate) {
+    try {
+      const savedRate = localStorage.getItem(frameRateKey);
+      if ([...frameRate.options].some(function (o) { return o.value === savedRate; })) frameRate.value = savedRate;
+    } catch (_err) { /* private mode */ }
+    frameRate.addEventListener("change", function () {
+      try { localStorage.setItem(frameRateKey, frameRate.value); } catch (_err) { /* private mode */ }
+      load(select.value);
+    });
+  }
 
   const saved = remembered();
   if (saved && [...select.options].some(function (o) { return o.value === saved; })) {

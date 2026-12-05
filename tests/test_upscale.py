@@ -82,10 +82,11 @@ def test_queue_orders_lowest_resolution_then_newest_and_picks_models(tmp_path):
 
     jobs = upscale.plan_jobs(root, conn)
 
-    assert [j.title for j in jobs] == ["Futurama", "Old", "Network", "Hot Rod"]
-    assert [j.target_height for j in jobs] == [1080, 1080, 2160, 2160]
-    assert jobs[0].model == upscale.ANIMATION_MODEL
-    assert {j.model for j in jobs[1:]} == {upscale.LIVE_ACTION_MODEL}
+    # Animation is last, though it is the lowest resolution here.
+    assert [j.title for j in jobs] == ["Old", "Network", "Hot Rod", "Futurama"]
+    assert [j.target_height for j in jobs] == [1080, 2160, 2160, 1080]
+    assert jobs[-1].model == upscale.ANIMATION_MODEL
+    assert {j.model for j in jobs[:-1]} == {upscale.LIVE_ACTION_MODEL}
 
 
 def test_queue_skips_rendered_and_failed_videos(tmp_path):
@@ -95,12 +96,12 @@ def test_queue_skips_rendered_and_failed_videos(tmp_path):
 
     remaining = upscale.plan_jobs(root, conn, failed=[str(second.source)])
 
-    assert [j.title for j in remaining] == ["Network", "Hot Rod"]
+    assert [j.title for j in remaining] == ["Hot Rod", "Futurama"]
 
 
 def test_disk_floor_accounts_for_the_estimated_output(tmp_path):
     root, conn = _catalog(tmp_path)
-    job = upscale.plan_jobs(root, conn)[-1]  # Hot Rod, 88 min to 4K
+    job = next(j for j in upscale.plan_jobs(root, conn) if j.title == "Hot Rod")  # 88 min to 4K
     gib = 1024**3
     estimate = job.estimated_bytes
     assert 10 * gib < estimate < 15 * gib
@@ -410,7 +411,7 @@ def test_new_requests_move_ahead_of_older_requests_and_background_jobs(tmp_path)
     assert upscale.load_failed(failed) == {}  # a requested failure is retried
 
     jobs = upscale.plan_jobs(root, conn, priority=upscale.load_priority(priority))
-    assert [j.title for j in jobs] == ["Hot Rod", "Network", "Futurama", "Old"]
+    assert [j.title for j in jobs] == ["Hot Rod", "Network", "Old", "Futurama"]
 
     upscale.drop_request(hot_rod, priority)
     assert upscale.load_priority(priority) == [str(network)]

@@ -1,11 +1,12 @@
 """Experimental AI super-resolution of library videos, rendered ahead of time.
 
-A long-running worker walks the catalog, lowest resolution first and newest
-downloads first within that, and renders an upscaled copy of every video:
+A long-running worker walks the catalog by title priority (animation last), then
+lowest resolution and newest download first, and renders an upscaled copy of every video:
 sources up to 576 lines become 1080p, 720p and 1080p sources become 4K. Each
 frame goes through a Real-ESRGAN compact network on the GPU at 4x, then is
 resized to the exact target. Animation uses realesr-animevideov3, everything
-else realesr-general-x4v3.
+else realesr-general-x4v3. Each video then gets a 60 fps version
+(web/interpolate.py); 120 fps is made only on request.
 
 Outputs are HEVC with the source audio as AAC, under a hidden
 ``<library>/.upscaled/`` tree that mirrors the library, so organizing and
@@ -41,6 +42,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
@@ -56,10 +58,11 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from web import ecu
+    from web import ecu, interpolate
     from web import media_library as ml
 except ModuleNotFoundError:
     import ecu
+    import interpolate
     import media_library as ml
 
 UPSCALED_DIR = ".upscaled"
@@ -133,6 +136,11 @@ RESUME_LOOKBACK_SECONDS = 20
 TAIL_FRAMES = 4
 # Output bitrate assumptions for the disk check, in megabits per second.
 ESTIMATED_MBPS = {1080: 6.0, 2160: 20.0}
+# Higher frame rates cost less than their frame count: the in-between frames compress well.
+FPS_BITRATE_FACTOR = {60: 1.6, 120: 2.4}
+# 120 fps stops at 1080p: 4K at 120 is beyond what the H.264 stream to browsers can carry.
+MAX_120_HEIGHT = 1080
+INTERPOLATION_MODEL = "rife-v4.25"
 
 
 @dataclass(frozen=True)
@@ -144,10 +152,37 @@ class Job:
     model: str
     duration: float
     title: str
+    # A frame-rate render: the target rate (60 or 120; 0 for super-resolution) and
+    # the file its frames come from. Audio and timing still come from ``source``.
+    fps: int = 0
+    input: Path | None = None
+
+    @property
+    def key(self) -> str:
+        """How the request and failure lists name this job."""
+        return fps_key(self.source, self.fps) if self.fps else str(self.source)
+
+    @property
+    def frames_from(self) -> Path:
+        return self.input or self.source
 
     @property
     def estimated_bytes(self) -> int:
-        return int(ESTIMATED_MBPS[self.target_height] * 1_000_000 / 8 * self.duration)
+        mbps = ESTIMATED_MBPS[2160 if self.target_height > 1200 else 1080]
+        mbps *= FPS_BITRATE_FACTOR.get(self.fps, 1.0)
+        return int(mbps * 1_000_000 / 8 * self.duration)
+
+
+def fps_key(source: Path | str, fps: int) -> str:
+    return f"{source}#{fps}fps"
+
+
+def parse_key(key: str) -> tuple[str, int]:
+    """(source, target frame rate) of a request; 0 for a super-resolution one."""
+    match = re.fullmatch(r"(.+)#(\d+)fps", key, re.DOTALL)
+    if match and int(match.group(2)) in interpolate.TARGETS:
+        return match.group(1), int(match.group(2))
+    return key, 0
 
 
 class YieldToRequest(Exception):
@@ -169,6 +204,74 @@ def output_path(root: Path, source: Path, height: int) -> Path:
     rel = source.relative_to(root)
     label = "4k" if height == 2160 else f"{height}p"
     return root / UPSCALED_DIR / rel.parent / f"{rel.stem}.ai-{label}.mkv"
+
+
+# Names a render's ``?v=`` variant: also the part of its file name before ``.mkv``.
+VARIANT = re.compile(r"ai-(?:4k|1080p)|(?:ai-(?:4k|1080p)-)?(?:60|120)fps")
+
+
+def variant_path(root: Path, source: Path, variant: str) -> Path:
+    if not VARIANT.fullmatch(variant):
+        raise ValueError(f"unknown variant {variant!r}")
+    rel = source.relative_to(root)
+    return root / UPSCALED_DIR / rel.parent / f"{rel.stem}.{variant}.mkv"
+
+
+def variant_label(variant: str) -> str:
+    parts = []
+    if variant.startswith("ai-"):
+        parts.append("AI 4K" if variant.startswith("ai-4k") else "AI 1080p")
+    if variant.endswith("fps"):
+        parts.append(f"{variant.removesuffix('fps').rsplit('-', 1)[-1]} fps")
+    return " · ".join(parts)
+
+
+@dataclass(frozen=True)
+class FramePlan:
+    variant: str
+    input: Path
+    output: Path
+    height: int
+
+
+def frame_plan(root: Path, source: Path, source_height: int, fps: int) -> FramePlan:
+    """What a ``fps`` render of ``source`` reads and writes.
+
+    It starts from the finished AI version when there is one, else the original.
+    A render already under way keeps the input it started with.
+    """
+
+    def plan(ai_height: int | None) -> FramePlan:
+        height = ai_height or source_height
+        if fps > 60:
+            height = min(height, MAX_120_HEIGHT)
+        prefix = ""
+        if ai_height:
+            prefix = "ai-4k-" if height == 2160 else "ai-1080p-"
+        variant = f"{prefix}{fps}fps"
+        origin = output_path(root, source, ai_height) if ai_height else source
+        return FramePlan(variant, origin, variant_path(root, source, variant), height - height % 2)
+
+    original = plan(None)
+    target = target_height(source_height)
+    if target is None or not output_path(root, source, target).is_file():
+        return original
+    upscaled = plan(target)
+    if chunk_dir(original.output).is_dir() and not chunk_dir(upscaled.output).is_dir():
+        return original
+    return upscaled
+
+
+def frame_versions(root: Path, source: Path) -> list[tuple[str, Path]]:
+    """Finished higher frame rate versions as (variant, path), best first."""
+    found = []
+    for fps in sorted(interpolate.TARGETS):
+        for prefix in ("ai-4k-", "ai-1080p-", ""):
+            variant = f"{prefix}{fps}fps"
+            path = variant_path(root, source, variant)
+            if path.is_file():
+                found.append((variant, path))
+    return found
 
 
 def chunk_dir(output: Path) -> Path:
@@ -305,12 +408,14 @@ def load_manifest(directory: Path, job: Job, rate: Fraction) -> dict[str, Any]:
         "rate": f"{rate.numerator}/{rate.denominator}",
         "chunks": [],
     }
+    if job.fps:
+        fresh["input"] = str(job.frames_from)
     try:
         manifest = json.loads((directory / MANIFEST).read_text())
     except (OSError, ValueError):
         manifest = None
-    identity = ("version", "source", "target", "model", "rate")
-    if manifest and all(manifest.get(k) == fresh[k] for k in identity):
+    identity = ("version", "source", "target", "model", "rate", "input")
+    if manifest and all(manifest.get(k) == fresh.get(k) for k in identity):
         chunks = [c for c in manifest.get("chunks", []) if (directory / c["file"]).is_file()]
         if len(chunks) == len(manifest.get("chunks", [])):
             return {**manifest, "output": str(job.output)}
@@ -352,6 +457,7 @@ def concat_list(directory: Path, manifest: dict[str, Any], rate: Fraction) -> Pa
         "ffconcat version 1.0",
         f"# clockwork-audio: {manifest['source']}",
         f"# clockwork-height: {manifest['target']}",
+        f"# clockwork-fps: {float(rate):.3f}",
     ]
     if manifest["chunks"] and "end_s" in manifest["chunks"][-1]:
         # Chunks end on whole streaming segments; the summed frame durations can
@@ -433,50 +539,131 @@ def _is_animation(row: Any) -> bool:
     return row["category"] == "Animation" or "anim" in genres
 
 
-def plan_jobs(
-    root: Path, conn, failed: Iterable[str] = (), priority: Iterable[str] = ()
-) -> list[Job]:
-    """Every catalogued video still lacking its AI version, best value first.
+# Genres where motion is fast enough for a higher frame rate to show most.
+FAST_MOTION = ("action", "adventure", "sport", "martial arts", "nature")
+# Every video gets this rate in the background; higher ones only on request.
+BACKGROUND_FPS = 60
 
-    Videos in ``priority`` (requested on demand) come first, in request order.
+
+@dataclass(frozen=True)
+class TitlePriority:
+    rank: int  # lower renders first
+    name: str
+    advice: str
+
+
+def title_priority(row: Any) -> TitlePriority:
+    """Where a title stands in the background queue, and what to watch it at."""
+    if _is_animation(row):
+        return TitlePriority(
+            2,
+            "low",
+            "Watch at the source rate. Animation holds drawings for several frames, so"
+            " interpolation adds little and can distort lines.",
+        )
+    words = f"{row['category'] or ''} {' '.join(json.loads(row['genres'] or '[]'))}".lower()
+    if any(genre in words for genre in FAST_MOTION):
+        return TitlePriority(
+            0, "high", "60 fps is recommended: fast motion is where it shows most."
+        )
+    return TitlePriority(
+        1,
+        "normal",
+        "60 fps is optional: it smooths camera pans, but drama and comedy can look like"
+        " home video. Keep the source rate for the film look.",
+    )
+
+
+def plan_jobs(
+    root: Path,
+    conn,
+    failed: Iterable[str] = (),
+    priority: Iterable[str] = (),
+    *,
+    interpolating: bool | None = None,
+) -> list[Job]:
+    """Every render still to do: AI versions and 60 fps versions, best value first.
+
+    Renders in ``priority`` (requested on demand) come first, in request order, then
+    interrupted ones, then titles by ``title_priority`` (animation last). A video's
+    60 fps render follows its AI version, whose frames it starts from; it starts
+    from the original when there is no AI version to make or that render failed.
+    120 fps is made only on request.
     """
     failed = set(failed)
     requested = {path: index for index, path in enumerate(priority)}
+    if interpolating is None:
+        # Without the weights every background 60 fps render would fail.
+        interpolating = (MODEL_DIR / interpolate.WEIGHTS).is_file()
     rows = conn.execute("""SELECT f.path, f.height, f.duration_s, t.title, t.genres, t.category,
                   t.downloaded_at
            FROM files f JOIN titles t ON t.folder = f.folder
            WHERE f.height IS NOT NULL AND f.duration_s IS NOT NULL""").fetchall()
     jobs = []
-    for row in rows:
-        source = Path(row["path"])
-        target = target_height(row["height"])
-        if target is None or str(source) in failed or not source.is_file():
-            continue
-        try:
-            output = output_path(root, source, target)
-        except ValueError:
-            continue  # outside the library root
-        if output.exists():
-            continue
+
+    def add(row: Any, job: Job) -> None:
+        resuming = 0 if chunk_dir(job.output).is_dir() else 1
         jobs.append(
             (
-                requested.get(str(source), len(requested)),
+                requested.get(job.key, len(requested)),
                 # A render that was interrupted resumes before new ones start.
-                0 if chunk_dir(output).is_dir() else 1,
+                resuming,
+                title_priority(row).rank,
                 row["height"],
                 -(row["downloaded_at"] or 0),
-                str(source),
-                Job(
-                    source,
-                    output,
-                    row["height"],
-                    target,
-                    ANIMATION_MODEL if _is_animation(row) else LIVE_ACTION_MODEL,
-                    row["duration_s"],
-                    row["title"],
-                ),
+                job.key,
+                job,
             )
         )
+
+    def add_frames(row: Any, source: Path, fps: int) -> None:
+        if fps_key(source, fps) in failed:
+            return
+        try:
+            plan = frame_plan(root, source, row["height"], fps)
+        except ValueError:
+            return  # outside the library root
+        if not plan.output.exists():
+            add(
+                row,
+                Job(
+                    source, plan.output, row["height"], plan.height, INTERPOLATION_MODEL,
+                    row["duration_s"], row["title"], fps, plan.input,
+                ),
+            )  # fmt: skip
+
+    for row in rows:
+        source = Path(row["path"])
+        if not source.is_file():
+            continue
+        # Rates other than the background one exist only when asked for.
+        for fps in interpolate.TARGETS:
+            if fps != BACKGROUND_FPS and fps_key(source, fps) in requested:
+                add_frames(row, source, fps)
+        background = fps_key(source, BACKGROUND_FPS)
+        target = target_height(row["height"])
+        upscaling = False
+        if target is not None and str(source) not in failed:
+            try:
+                output = output_path(root, source, target)
+            except ValueError:
+                continue  # outside the library root
+            if not output.exists():
+                upscaling = True
+                add(
+                    row,
+                    Job(
+                        source,
+                        output,
+                        row["height"],
+                        target,
+                        ANIMATION_MODEL if _is_animation(row) else LIVE_ACTION_MODEL,
+                        row["duration_s"],
+                        row["title"],
+                    ),
+                )
+        if background in requested or (interpolating and not upscaling):
+            add_frames(row, source, BACKGROUND_FPS)
     return [job for *_key, job in sorted(jobs, key=lambda item: item[:5])]
 
 
@@ -672,7 +859,10 @@ def render_state(
     if rendered.is_file():
         return {**state, "state": "ready"}
     status = read_status() if status is None else status
-    if status.get("source") == str(source) and status.get("state") in ("rendering", "cooling"):
+    if status.get("key", status.get("source")) == str(source) and status.get("state") in (
+        "rendering",
+        "cooling",
+    ):
         total = status.get("total_frames") or 0
         return {
             **state,
@@ -687,6 +877,45 @@ def render_state(
     failed = load_failed() if failed is None else failed
     if str(source) in failed:
         return {**state, "state": "failed", "reason": failed[str(source)]}
+    return state
+
+
+def frame_state(
+    root: Path,
+    source: Path,
+    source_height: int,
+    fps: int,
+    status: dict[str, Any],
+    priority: list[str],
+    failed: dict[str, str],
+) -> dict[str, Any] | None:
+    """Where a video's ``fps`` version stands, like ``render_state``."""
+    try:
+        plan = frame_plan(root, source, source_height, fps)
+    except ValueError:
+        return None
+    key = fps_key(source, fps)
+    state: dict[str, Any] = {
+        "fps": fps,
+        "variant": plan.variant,
+        "label": variant_label(plan.variant),
+        "state": "none",
+    }
+    if plan.output.is_file():
+        return {**state, "state": "ready"}
+    if status.get("key") == key and status.get("state") in ("rendering", "cooling"):
+        total = status.get("total_frames") or 0
+        return {
+            **state,
+            "state": "rendering",
+            "percent": round(100 * status.get("frames", 0) / total, 1) if total else None,
+            "eta_seconds": status.get("eta_seconds"),
+            "cooling": status.get("state") == "cooling",
+        }
+    if key in priority:
+        return {**state, "state": "queued", "position": priority.index(key)}
+    if key in failed:
+        return {**state, "state": "failed", "reason": failed[key]}
     return state
 
 
@@ -725,7 +954,9 @@ def output_size(width: int, height: int, target: int) -> tuple[int, int]:
     return out_w, target
 
 
-def decode_command(source: Path, seek: float = 0.0) -> list[str]:
+def decode_command(
+    source: Path, seek: float = 0.0, size: tuple[int, int] | None = None
+) -> list[str]:
     """Raw RGB frames; with ``seek``, from about that time (not frame-exact)."""
     return [
         # CPU decoding keeps up with the model and accepts streams NVDEC rejects.
@@ -735,6 +966,7 @@ def decode_command(source: Path, seek: float = 0.0) -> list[str]:
         # Keep the source time base: rounded to the frame rate, passthrough
         # timestamps collide and ffmpeg logs an error for every few frames.
         "-enc_time_base:v", "demux",
+        *(["-vf", f"scale={size[0]}:{size[1]}:flags=lanczos"] if size else []),
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]  # fmt: skip
 
@@ -755,7 +987,9 @@ def chunk_command(output: Path, width: int, height: int, rate: Fraction) -> list
     ]  # fmt: skip
 
 
-def join_command(source: Path, chunks: Path, output: Path, start: float = 0.0) -> list[str]:
+def join_command(
+    source: Path, chunks: Path, output: Path, start: float = 0.0, fps: int = 0
+) -> list[str]:
     """Join the chunks (copied) and encode the source audio once."""
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
@@ -768,7 +1002,9 @@ def join_command(source: Path, chunks: Path, output: Path, start: float = 0.0) -
         # Encoded once for the whole film, not per chunk, so encoder padding
         # cannot add up to drift at chunk boundaries.
         "-c:a", "aac", "-b:a", "320k", "-map_metadata", "1",
-        "-metadata:s:v:0", "comment=AI upscaled (Real-ESRGAN, clockwork experimental)",
+        "-metadata:s:v:0",
+        f"comment=Interpolated to {fps} fps (RIFE, clockwork experimental)" if fps
+        else "comment=AI upscaled (Real-ESRGAN, clockwork experimental)",
         "-f", "matroska", str(output),
     ]  # fmt: skip
 
@@ -930,6 +1166,7 @@ class Renderer:
         self.model_dir = model_dir
         self.work_root = work_root
         self.models: dict[str, Any] = {}
+        self.interpolators: dict[tuple[int, int], Any] = {}
         self.stop_event = threading.Event()
         self.yield_requested: Callable[[Job], bool] = lambda _job: False
         # Rests and cooling pauses end at once when the service is stopped.
@@ -963,10 +1200,29 @@ class Renderer:
     def stop(self) -> None:
         self.stop_event.set()
 
+    def interpolator(self, height: int, width: int):
+        if (height, width) not in self.interpolators:
+            self.interpolators[height, width] = interpolate.Interpolator(
+                self.torch, self.model_dir / interpolate.WEIGHTS, height, width
+            )
+        return self.interpolators[height, width]
+
     def render(self, job: Job, progress: Callable[[int, float], None]) -> None:
-        width, height, rate, start = probe_video(job.source)
-        out_w, out_h = output_size(width, height, job.target_height)
+        width, height, source_rate, start = probe_video(job.frames_from)
+        resize = None
+        if job.fps:
+            if not interpolate.worth_interpolating(source_rate, job.fps):
+                raise RuntimeError(f"already runs at {float(source_rate):.0f} fps")
+            # Interpolation works at the output size; ffmpeg scales while decoding.
+            out_w, out_h = output_size(width, height, job.target_height)
+            if (out_w, out_h) != (width, height):
+                resize = width, height = out_w, out_h
+            rate = interpolate.output_rate(source_rate, job.fps)
+        else:
+            out_w, out_h = output_size(width, height, job.target_height)
+            rate = source_rate
         directory = prepare_chunk_dir(job.output, self.work_root)
+        # ``rate``, chunk frames and ``done`` count output frames.
         manifest = load_manifest(directory, job, rate)
         save_manifest(directory, manifest)
         chunk_start = manifest["chunks"][-1]["end_s"] if manifest["chunks"] else 0.0
@@ -974,7 +1230,11 @@ class Renderer:
         resumed, started = done, time.time()
         frame_bytes = width * height * 3
         tail = manifest["chunks"][-1].get("tail") if manifest["chunks"] else None
-        decoder = self._open_decoder(job.source, done, rate, frame_bytes, tail)
+        consumed = interpolate.position(done, source_rate, rate)[0] if job.fps else done
+        decoder = self._open_decoder(
+            job.frames_from, consumed, source_rate, frame_bytes, tail, resize
+        )
+        cursor = interpolate.FrameCursor(decoder.stdout, frame_bytes, consumed) if job.fps else None
         fps = None
         try:
             while True:
@@ -985,13 +1245,21 @@ class Renderer:
                 chunk_end = next_chunk_end(chunk_start, rate, fps)
                 want = frame_index(chunk_end, rate) - frame_index(chunk_start, rate)
                 name = f"{len(manifest['chunks']):06d}.mkv"
-                got, worked, tail = self._render_chunk(
-                    decoder, directory / name, (width, height), (out_w, out_h), rate, job,
-                    want, lambda count, before=done: progress(
-                        before + count,
-                        (before + count - resumed) / max(time.time() - started, 1e-6),
-                    ),
-                )  # fmt: skip
+
+                def report(count: int, before: int = done) -> None:
+                    elapsed = max(time.time() - started, 1e-6)
+                    progress(before + count, (before + count - resumed) / elapsed)
+
+                if cursor is None:
+                    got, worked, tail = self._render_chunk(
+                        decoder, directory / name, (width, height), (out_w, out_h), rate, job,
+                        want, report,
+                    )  # fmt: skip
+                else:
+                    got, worked, tail = self._interpolate_chunk(
+                        cursor, directory / name, (width, height), (source_rate, rate), done,
+                        want, report,
+                    )  # fmt: skip
                 if got:
                     done += got
                     end_s = chunk_end if got == want else chunk_start + got / float(rate)
@@ -1026,7 +1294,7 @@ class Renderer:
             try:
                 joined = run_join(
                     join_command(
-                        job.source, concat_list(directory, manifest, rate), partial, start
+                        job.source, concat_list(directory, manifest, rate), partial, start, job.fps
                     ),
                     lambda: self.stopping,
                     lambda: self.yield_requested(job),
@@ -1045,12 +1313,18 @@ class Renderer:
                 decoder.kill()
 
     def _open_decoder(
-        self, source: Path, done: int, rate: Fraction, frame_bytes: int, tail: list[str] | None
+        self,
+        source: Path,
+        done: int,
+        rate: Fraction,
+        frame_bytes: int,
+        tail: list[str] | None,
+        resize: tuple[int, int] | None = None,
     ) -> subprocess.Popen:
         """A decoder whose next frame is frame number ``done`` of the source, exactly."""
 
         def start(seek: float = 0.0) -> subprocess.Popen:
-            return subprocess.Popen(decode_command(source, seek), stdout=subprocess.PIPE)
+            return subprocess.Popen(decode_command(source, seek, resize), stdout=subprocess.PIPE)
 
         def skipped(decoder: subprocess.Popen, count: int) -> subprocess.Popen:
             for _ in zip(range(count), read_frames(decoder.stdout, frame_bytes), strict=False):
@@ -1087,13 +1361,10 @@ class Renderer:
         frame_bytes = width * height * 3
         batch = 8 if height <= 576 else 1
         net = self.model(job.model)
-        partial = path.with_name(path.name + ".part")
-        encoder = subprocess.Popen(
-            chunk_command(partial, out_w, out_h, rate), stdin=subprocess.PIPE
-        )
-        got, worked = 0, 0.0
         tail: list[str] = []
-        try:
+
+        def feed(encoder: subprocess.Popen) -> tuple[int, float]:
+            got, worked = 0, 0.0
             with torch.inference_mode():
                 while got < want and not self.stopping:
                     batch_started = time.time()
@@ -1121,6 +1392,71 @@ class Renderer:
                     progress(got)
                     cooled = self.throttle.guard()
                     worked += time.time() - batch_started - cooled
+            return got, worked
+
+        got, worked = self._encode_chunk(path, out_size, rate, feed)
+        return got, worked, tail[-TAIL_FRAMES:]
+
+    def _interpolate_chunk(self, cursor, path, size, rates, first, want, progress):
+        """Make output frames ``first`` .. ``first + want - 1`` of a frame-rate render.
+
+        Returns (frames, work seconds, hashes of the source frames before the next one).
+        """
+        torch = self.torch
+        width, height = size
+        source_rate, rate = rates
+        net = self.interpolator(height, width)
+        prepared: dict[int, tuple] = {}
+
+        def prepare(index: int) -> tuple:
+            if index not in prepared:
+                frame = torch.frombuffer(bytearray(cursor.get(index)), dtype=torch.uint8)
+                x = frame.view(1, height, width, 3).cuda().permute(0, 3, 1, 2).half().div_(255)
+                prepared[index] = net.prepare(x)
+                for old in [i for i in prepared if i < index - 1]:
+                    del prepared[old]
+            return prepared[index]
+
+        def frame(index: int) -> bytes | memoryview | None:
+            base, fraction = interpolate.position(index, source_rate, rate)
+            before = cursor.get(base)
+            if before is None or not fraction:
+                return before
+            after = cursor.get(base + 1)
+            if after is None:
+                return before  # past the last source frame: hold it
+            pair = prepare(base), prepare(base + 1)
+            if net.is_cut(*pair):
+                return before if fraction < 0.5 else after
+            out = net.between(*pair, fraction)
+            out = out.mul(255).round_().to(torch.uint8).permute(0, 2, 3, 1).contiguous()
+            return out.cpu().numpy().data  # written straight from the array, without a copy
+
+        def feed(encoder: subprocess.Popen) -> tuple[int, float]:
+            got, worked = 0, 0.0
+            with torch.inference_mode():
+                while got < want and not self.stopping:
+                    began = time.time()
+                    data = frame(first + got)
+                    if data is None:
+                        break
+                    encoder.stdin.write(data)
+                    got += 1
+                    progress(got)
+                    cooled = self.throttle.guard()
+                    worked += time.time() - began - cooled
+            return got, worked
+
+        got, worked = self._encode_chunk(path, size, rate, feed)
+        next_source = interpolate.position(first + got, source_rate, rate)[0]
+        return got, worked, cursor.tail(next_source)
+
+    def _encode_chunk(self, path, out_size, rate, feed) -> tuple[int, float]:
+        """Run one chunk's encoder around ``feed``, which writes frames to it."""
+        partial = path.with_name(path.name + ".part")
+        encoder = subprocess.Popen(chunk_command(partial, *out_size, rate), stdin=subprocess.PIPE)
+        try:
+            got, worked = feed(encoder)
             encoder.stdin.close()
             if self.stopping:
                 raise InterruptedError("stopped")
@@ -1128,7 +1464,7 @@ class Renderer:
                 raise RuntimeError("ffmpeg encode failed")
             if got:
                 partial.replace(path)
-            return got, worked, tail[-TAIL_FRAMES:]
+            return got, worked
         finally:
             if encoder.poll() is None:
                 encoder.kill()
@@ -1137,7 +1473,13 @@ class Renderer:
 
 def progress_reporter(job: Job, base: dict[str, Any]) -> Callable[[int, float], None]:
     """Status-file writer for one render, at most every five seconds."""
-    expected = job.duration * float(probe_video(job.source)[2])
+    rate = probe_video(job.frames_from)[2]
+    if job.fps:
+        rate = interpolate.output_rate(rate, job.fps)
+    expected = job.duration * float(rate)
+    target = "4K" if job.target_height == 2160 else f"{job.target_height}p"
+    if job.fps:
+        target += f" {job.fps} fps"
     last = 0.0
 
     def progress(frames: int, fps: float) -> None:
@@ -1153,7 +1495,8 @@ def progress_reporter(job: Job, base: dict[str, Any]) -> Callable[[int, float], 
                 "title": job.title,
                 "file": job.source.name,
                 "source": str(job.source),
-                "target": "4K" if job.target_height == 2160 else f"{job.target_height}p",
+                "key": job.key,
+                "target": target,
                 "model": job.model.removesuffix(".pth"),
                 "frames": frames,
                 "total_frames": round(expected),
@@ -1211,7 +1554,7 @@ def pending_requests(root: Path, db: Path) -> Callable[[], list[str]]:
             try:
                 conn = ml.connect(db)
                 try:
-                    planned = {str(job.source) for job in plan_jobs(root, conn, lists[1], requests)}
+                    planned = {job.key for job in plan_jobs(root, conn, lists[1], requests)}
                 finally:
                     conn.close()
             except (sqlite3.Error, OSError) as exc:
@@ -1229,7 +1572,7 @@ def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
     conn = ml.connect(db)
     jobs = plan_jobs(root, conn, load_failed(), load_priority())
     conn.close()
-    job = next((candidate for candidate in jobs if candidate.source == source), None)
+    job = next((candidate for candidate in jobs if candidate.key == str(source)), None)
     if job is None:
         return 0
     if not has_room(root, job, min_free_gb):
@@ -1240,7 +1583,7 @@ def render_one(root: Path, db: Path, min_free_gb: float, source: Path) -> int:
     return render_leased(
         job,
         len(jobs),
-        lambda reason: record_failure(job.source, reason),
+        lambda reason: record_failure(job.key, reason),
         requests=pending_requests(root, db),
     )
 
@@ -1280,6 +1623,7 @@ def render_leased(
                 "state": "cooling",
                 "title": job.title,
                 "source": str(job.source),
+                "key": job.key,
                 **temps,
             }
         )
@@ -1288,7 +1632,7 @@ def render_leased(
     renderer.yield_requested = lambda current: bool(
         PAUSE_FILE.exists()
         or playback_active()
-        or ((waiting := requests()) and waiting[0] != str(current.source))
+        or ((waiting := requests()) and waiting[0] != current.key)
     )
     try:
         renderer.render(job, progress)
@@ -1329,7 +1673,13 @@ def watch_heartbeat(
 def job_to_spec(job: Job, queued: int) -> str:
     """A render job as JSON, so a renderer without the catalog can run it."""
     return json.dumps(
-        {**asdict(job), "source": str(job.source), "output": str(job.output), "queued": queued}
+        {
+            **asdict(job),
+            "source": str(job.source),
+            "output": str(job.output),
+            "input": str(job.input) if job.input else None,
+            "queued": queued,
+        }
     )
 
 
@@ -1337,6 +1687,8 @@ def job_from_spec(text: str) -> tuple[Job, int]:
     spec = json.loads(text)
     queued = int(spec.pop("queued", 0))
     spec["source"], spec["output"] = Path(spec["source"]), Path(spec["output"])
+    if spec.get("input"):
+        spec["input"] = Path(spec["input"])
     return Job(**spec), queued
 
 
@@ -1456,6 +1808,17 @@ def selftest(work: Path) -> int:
             return 1
         output.unlink()
         print(f"ok   rendered with {model} and encoded with NVENC")
+    if (MODEL_DIR / interpolate.WEIGHTS).is_file():
+        job = Job(source, output, 360, 360, INTERPOLATION_MODEL, 2.0, "selftest", 60)
+        Renderer(work_root=work / "chunks").render(job, lambda _frames, _fps: None)
+        rate = probe_video(output)[2]
+        if round(rate) != 60:
+            print(f"FAIL interpolation made {float(rate):.2f} fps, not 60")
+            return 1
+        output.unlink()
+        print("ok   interpolated to 60 fps")
+    else:
+        print(f"skip interpolation: {interpolate.WEIGHTS} is not installed")
     return 0
 
 
@@ -1586,9 +1949,9 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
                 return 0
             wait_for_request(3600, stopping.is_set)
             continue
-        priority = "interactive" if str(job.source) in load_priority() else "batch"
+        priority = "interactive" if job.key in load_priority() else "batch"
         try:
-            result = ecu.run_render(priority, root, db, min_free_gb, job.source)
+            result = ecu.run_render(priority, root, db, min_free_gb, job.key)
             if result == ecu.REQUEUED:
                 if once:
                     break
@@ -1616,13 +1979,13 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
                 write_status({**base, "state": "ecu-error", "next": job.title})
                 return result
             gpu_wait = 0.0
-            if str(job.source) not in load_failed():
+            if job.key not in load_failed():
                 finished += 1
         except Exception as exc:  # noqa: BLE001 - a failed lease can be retried on restart
             print(f"ECU render lease failed for {job.source}: {exc}", file=sys.stderr)
             write_status({**base, "state": "ecu-error", "next": job.title})
             return 2
-        drop_request(job.source)
+        drop_request(job.key)
         if once:
             break
     write_status({"state": "stopped", "finished": finished})
@@ -1651,8 +2014,10 @@ def main(argv: list[str] | None = None) -> int:
         size = sum(j.estimated_bytes for j in jobs) / 1024**4
         print(f"{len(jobs)} videos, {hours:.0f} h of video, about {size:.1f} TiB of output")
         for job in jobs[:25]:
+            rate = f" {job.fps} fps" if job.fps else ""
             print(
-                f"  {job.source_height}p -> {job.target_height}p  {job.model:28} {job.source.name}"
+                f"  {job.source_height}p -> {job.target_height}p{rate}  {job.model:28} "
+                f"{job.source.name}"
             )
         return 0
     if args.command == "render-job":
