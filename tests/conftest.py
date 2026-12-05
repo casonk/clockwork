@@ -56,6 +56,10 @@ def _isolated_upscale_lists(tmp_path_factory, monkeypatch):
             monkeypatch.setattr(module, "FAILED_FILE", directory / "failed.json")
             # Installed interpolation weights add background renders; tests opt in.
             monkeypatch.setattr(module, "MODEL_DIR", directory / "models")
+            # Queue tests plan every title; the default of leaving 4K out is tested itself.
+            monkeypatch.setattr(module, "BACKGROUND_4K", True)
+            # A test's playback must not pause or steer the live renderer.
+            monkeypatch.setattr(module, "PLAYBACK_FILE", directory / "playback")
 
 
 @pytest.fixture(autouse=True)

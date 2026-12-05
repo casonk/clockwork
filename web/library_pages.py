@@ -557,7 +557,7 @@ def play_page(rel: str):
         partial = next(
             (s for s in smooth if s["variant"] == variant and s["state"] != "ready"), None
         )
-        note = f"rendering: first {partial['partial_clock']}" if partial else "experimental"
+        note = f"cached to {partial['partial_clock']}" if partial else "experimental"
         label = f"≋ {upscale.variant_label(variant)} ({note})"
         qualities.insert(after, {"name": variant, "label": label, "kbps": None})
     if ai and ai.get("partial_seconds"):
@@ -567,7 +567,7 @@ def play_page(rel: str):
             0,
             {
                 "name": variant,
-                "label": f"✨ {ai['label']} (rendering: first {ai['partial_clock']})",
+                "label": f"✨ {ai['label']} (cached to {ai['partial_clock']})",
                 "kbps": None,
             },
         )
@@ -711,7 +711,7 @@ def note_playback_active(rel: str):
     video = _resolve(rel)
     if not video.is_file() or video.suffix.lower() not in ml.VIDEO_EXTS:
         abort(404)
-    upscale.note_playback()
+    upscale.note_playback(video=_root() / _rel(video))
     return "", 204
 
 
@@ -787,15 +787,45 @@ def _fps_arg() -> int | None:
     return int(value)
 
 
+def _playing(rel: str) -> Path:
+    """Note that this video is playing and return its library path."""
+    video = _root() / _rel(_resolve(rel))
+    upscale.note_playback(video=video)
+    return video
+
+
+def _unrendered(source: Path, video: Path) -> tuple[float, float] | None:
+    """(rendered, total) seconds when ``source`` is a render that stops short of the video."""
+    if source.suffix != streaming.PARTIAL_SUFFIX:
+        return None
+    rendered = streaming.probe_partial(source).duration
+    total = streaming.probe_media(video).duration
+    return (rendered, total) if total > rendered + 1 else None
+
+
+def _continue_render(video: Path, variant: str) -> None:
+    """Picking a half-made version in the player asks for the rest of it."""
+    rate = re.search(r"(\d+)fps$", variant)
+    key = upscale.fps_key(video, int(rate.group(1))) if rate else str(video)
+    if upscale.load_priority()[:1] != [key]:
+        upscale.request_render(key if rate else video)
+
+
 @library_pages.get("/library/stream/<path:rel>/index.m3u8")
 def stream_playlist(rel: str):
-    upscale.note_playback()
+    video = _playing(rel)
     quality = _quality_arg()
     variant = _variant_arg()
     fps = _fps_arg()
-    session = streaming.manager().session(_stream_source(rel), quality, fps)
+    source = _stream_source(rel)
+    session = streaming.manager().session(source, quality, fps)
+    duration = session.info.duration
+    if source.suffix == streaming.PARTIAL_SUFFIX:
+        _continue_render(video, variant)
+        short = _unrendered(source, video)
+        duration = short[1] if short else duration
     suffix = f"?q={quality}" + (f"&v={variant}" if variant else "") + (f"&f={fps}" if fps else "")
-    playlist = streaming.vod_playlist(session.info.duration, lambda i: f"seg/{i}.ts{suffix}")
+    playlist = streaming.vod_playlist(duration, lambda i: f"seg/{i}.ts{suffix}")
     return Response(
         playlist,
         mimetype="application/vnd.apple.mpegurl",
@@ -831,15 +861,28 @@ def _note_segment(rel: str, index: int, duration: float) -> None:
 
 @library_pages.get("/library/stream/<path:rel>/seg/<int:index>.ts")
 def stream_segment(rel: str, index: int):
-    upscale.note_playback()
+    video = _playing(rel)
     source = _stream_source(rel)
     quality = _quality_arg()
     fps = _fps_arg()
-    segment = streaming.manager().segment(source, index, quality, fps)
+    short = _unrendered(source, video)
+    if short and (index + 1) * streaming.SEGMENT_SECONDS > short[0] + 0.5:
+        # Past what is rendered so far: the original, scaled to match, until it catches up.
+        header = streaming.partial_header(source)
+        rate = re.search(r"(\d+)fps$", _variant_arg())
+        picture = {"fps": fps or (int(rate.group(1)) if rate else None)}
+        picture["fill"] = int(header["height"])
+        source = video
+    else:
+        picture = {"fps": fps}
+    segment = streaming.manager().segment(source, index, quality, **picture)
     if segment is None:
         abort(503, description="The segment could not be transcoded in time.")
-    _note_segment(rel, index, streaming.manager().session(source, quality, fps).info.duration)
-    return send_file(segment, mimetype="video/mp2t", max_age=3600)
+    total = (
+        short[1] if short else streaming.manager().session(source, quality, **picture).info.duration
+    )
+    _note_segment(rel, index, total)
+    return send_file(segment, mimetype="video/mp2t", max_age=0 if short else 3600)
 
 
 @library_pages.get("/library/stream/<path:rel>/sub/<int:index>.vtt")
@@ -854,7 +897,7 @@ def media_file(rel: str):
         abort(404)
     download = request.args.get("download") == "1"
     if not download and path.suffix.lower() in ml.VIDEO_EXTS:
-        upscale.note_playback()
+        upscale.note_playback(video=_root() / _rel(path))
     # conditional=True answers Range requests, which seeking in <video> needs.
     return send_file(path, conditional=True, as_attachment=download, download_name=path.name)
 

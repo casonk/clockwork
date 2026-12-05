@@ -75,7 +75,7 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(ml, "LIBRARY_ROOT", root)
     monkeypatch.setattr(ml, "CATALOG_DB", db)
     monkeypatch.setattr(ml, "RENAME_JOURNAL", tmp_path / "journal.jsonl")
-    monkeypatch.setattr(pages.upscale, "note_playback", lambda: None)
+    monkeypatch.setattr(pages.upscale, "note_playback", lambda **_kwargs: None)
     monkeypatch.setattr(ml, "tracked_names", lambda _root: ({"Gran Torino (2008) [1080p]"}, None))
     return root
 
@@ -265,7 +265,7 @@ def test_media_supports_range_requests_and_downloads(client):
 
 def test_player_heartbeat_and_media_reads_pause_background_upscaling(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(pages.upscale, "note_playback", lambda: calls.append("active"))
+    monkeypatch.setattr(pages.upscale, "note_playback", lambda **_kwargs: calls.append("active"))
     rel = "movies/Thriller/Seven (1995)/Seven_1995_1080p_David_Fincher.mp4"
 
     assert client.post(f"/library/play/{rel}/active").status_code == 403
@@ -709,21 +709,39 @@ def test_a_render_in_progress_can_be_watched(client, library, probed, ai_files, 
     upscale.concat_list(directory, manifest, Fraction(24000, 1001))
 
     html = client.get("/library/play" + rel).get_data(as_text=True)
-    assert 'value="ai-4k">✨ AI 4K (rendering: first 1:00)' in html
+    assert 'value="ai-4k">✨ AI 4K (cached to 1:00)' in html
     assert "first 1:00 rendered" in html and 'data-watch="ai-4k"' in html
 
-    sources = []
+    sources, segments = [], []
+    segment_file = library / "seg.ts"
+    segment_file.write_bytes(b"ts")
+    full = replace(probed.probe_media(source), duration=600.0)
+    monkeypatch.setattr(probed, "probe_media", lambda _path: full)
 
     class FakeManager:
-        def session(self, src, quality=None, fps=None):
+        def session(self, src, quality=None, fps=None, fill=None):
             sources.append(src)
-            info = pages.streaming.probe_partial(src)
+            partial = src.suffix == ".ffconcat"
+            info = pages.streaming.probe_partial(src) if partial else full
             return pages.streaming.Session("k", src, library, info)
+
+        def segment(self, src, index, quality=None, fps=None, fill=None):
+            segments.append((src, index, fill))
+            return segment_file
 
     monkeypatch.setattr(pages.streaming, "manager", lambda: FakeManager())
     playlist = client.get("/library/stream" + rel + "/index.m3u8?q=original&v=ai-4k")
     assert playlist.status_code == 200 and sources[-1] == directory / "chunks.ffconcat"
-    assert playlist.get_data(as_text=True).count("seg/") == 10  # 60 s in 6 s segments
+    # The whole video, not just the 60 s rendered; picking it asks for the rest.
+    assert playlist.get_data(as_text=True).count("seg/") == 100
+    assert upscale.load_priority() == [str(source)]
+
+    for index in (9, 10):
+        assert (
+            client.get(f"/library/stream{rel}/seg/{index}.ts?q=original&v=ai-4k").status_code == 200
+        )
+    # Rendered segments come from the chunks, later ones from the original at the same size.
+    assert segments == [(directory / "chunks.ffconcat", 9, None), (source, 10, 2160)]
 
 
 @pytest.fixture

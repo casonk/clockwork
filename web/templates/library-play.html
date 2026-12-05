@@ -89,6 +89,7 @@
 </div>
 <div class="panel" id="versions" style="margin-top:12px">
   <div class="small muted" style="margin-bottom:6px">Versions</div>
+  {% set partial_help = "Plays the cache and renders on while you watch; where the render has not caught up, the original plays scaled to the same size" %}
   {% if advice %}
   <div class="small" id="advice" style="margin-bottom:8px">
     <span class="badge kind" title="Place in the background render queue: high first, low last">render priority: {{ advice.name }}</span>
@@ -121,7 +122,7 @@
       <td>{{ ai.label }}</td>
       <td><span class="badge kind">rendering{% if ai.percent is not none %} {{ ai.percent }}%{% endif %}</span>
         {% if ai.cooling %}<span class="muted">paused to cool down</span>{% elif ai.eta %}<span class="muted">about {{ ai.eta }} left</span>{% endif %}</td>
-      <td>{% if ai.partial_seconds %}<button class="btn" type="button" data-watch="{{ ai.variant }}" title="Plays what is rendered so far; reload the page later for more">▶ Watch first {{ ai.partial_clock }}</button>{% endif %}</td>
+      <td>{% if ai.partial_seconds %}<button class="btn" type="button" data-watch="{{ ai.variant }}" title="{{ partial_help }}">▶ Watch (cached to {{ ai.partial_clock }})</button>{% endif %}</td>
       {% elif ai.state == "queued" %}
       <td>{{ ai.label }}</td>
       <td><span class="badge kind">queued{% if ai.position == 0 %}, next{% else %}, #{{ ai.position + 1 }}{% endif %}</span>
@@ -149,7 +150,7 @@
         {% elif s.state == "queued" %}<span class="badge kind">queued{% if s.position == 0 %}, next{% else %}, #{{ s.position + 1 }}{% endif %}</span>
         {% elif s.state == "failed" %}<span class="badge warn" title="{{ s.reason }}">last attempt failed</span>
         {% else %}<span class="muted">motion-interpolated, {% if s.fps == 60 %}waiting its turn in the background queue{% else %}made only when you select it{% endif %}</span>{% endif %}</td>
-      <td>{% if s.partial_clock %}<button class="btn" type="button" data-watch="{{ s.variant }}">▶ Watch first {{ s.partial_clock }}</button>{% endif %}
+      <td>{% if s.partial_clock %}<button class="btn" type="button" data-watch="{{ s.variant }}" title="{{ partial_help }}">▶ Watch (cached to {{ s.partial_clock }})</button>{% endif %}
         {% if s.state in ("none", "failed") %}<form method="post" action="{{ url_for('library_pages.request_frame_rate', rel=info.rel, fps=s.fps) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="btn" type="submit" title="Render this one before the rest of the library (throttled, can take hours)">{% if s.state == "failed" %}↻ Retry{% else %}≋ Generate{% endif %}</button>

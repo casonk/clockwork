@@ -8,6 +8,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "web"))
 
 import ecu  # noqa: E402
 import media_library as ml  # noqa: E402
+import streaming  # noqa: E402
 import upscale  # noqa: E402
 
 
@@ -80,7 +82,7 @@ def _catalog(tmp_path):
 def test_queue_orders_lowest_resolution_then_newest_and_picks_models(tmp_path):
     root, conn = _catalog(tmp_path)
 
-    jobs = upscale.plan_jobs(root, conn)
+    jobs = upscale.plan_jobs(root, conn, read_ahead=False)
 
     # Animation is last, though it is the lowest resolution here.
     assert [j.title for j in jobs] == ["Old", "Network", "Hot Rod", "Futurama"]
@@ -91,10 +93,10 @@ def test_queue_orders_lowest_resolution_then_newest_and_picks_models(tmp_path):
 
 def test_queue_skips_rendered_and_failed_videos(tmp_path):
     root, conn = _catalog(tmp_path)
-    first, second, *_ = upscale.plan_jobs(root, conn)
+    first, second, *_ = upscale.plan_jobs(root, conn, read_ahead=False)
     _touch(first.output)
 
-    remaining = upscale.plan_jobs(root, conn, failed=[str(second.source)])
+    remaining = upscale.plan_jobs(root, conn, failed=[str(second.source)], read_ahead=False)
 
     assert [j.title for j in remaining] == ["Hot Rod", "Futurama"]
 
@@ -282,17 +284,22 @@ def test_scratch_cleanup_removes_finished_and_old_orphans(tmp_path):
 
 def test_interrupted_renders_resume_before_new_ones(tmp_path):
     root, conn = _catalog(tmp_path)
-    jobs = upscale.plan_jobs(root, conn)
+    jobs = upscale.plan_jobs(root, conn, read_ahead=False)
     hot_rod = next(j for j in jobs if j.title == "Hot Rod")
     directory = upscale.chunk_dir(hot_rod.output)
     directory.mkdir(parents=True)
 
     # Nothing saved yet: an empty chunk folder does not jump the queue.
-    assert [j.title for j in upscale.plan_jobs(root, conn)] == [j.title for j in jobs]
+    assert [j.title for j in upscale.plan_jobs(root, conn, read_ahead=False)] == [
+        j.title for j in jobs
+    ]
     upscale.save_manifest(directory, {"chunks": [{"file": "000000.mkv"}]})
-    assert [j.title for j in upscale.plan_jobs(root, conn)][0] == "Hot Rod"
+    assert [j.title for j in upscale.plan_jobs(root, conn, read_ahead=False)][0] == "Hot Rod"
     requested = [str(jobs[1].source)]
-    assert upscale.plan_jobs(root, conn, priority=requested)[0].title == jobs[1].title
+    assert (
+        upscale.plan_jobs(root, conn, priority=requested, read_ahead=False)[0].title
+        == jobs[1].title
+    )
 
 
 def test_status_and_failures_round_trip(tmp_path, monkeypatch):
@@ -955,3 +962,91 @@ def test_a_render_keeps_its_age_for_escalation_until_it_saves_something(
         signal.signal(signal.SIGINT, old_int)
 
     assert waited == [0.0, second_wait]
+
+
+@pytest.mark.parametrize(
+    ("duration", "speed", "head"),
+    [
+        (6000, 0.115, 5400),  # 1 - 0.115/1.15
+        (6000, 0.575, 3000),
+        (6000, 2.0, 120),  # faster than playback: only the starting buffer
+        (100, 0.5, 0),  # too short to be worth splitting
+        (6000, 0.0, 0),  # never catches up: render it all
+    ],
+)
+def test_the_read_ahead_cache_covers_what_the_renderer_cannot_make_in_time(duration, speed, head):
+    assert upscale.head_seconds(duration, speed) == head
+
+
+def test_4k_is_left_for_requests_and_its_titles_still_cache_60_fps(tmp_path, monkeypatch):
+    monkeypatch.setattr(upscale, "BACKGROUND_4K", False)
+    root, conn = _catalog(tmp_path)
+    jobs = upscale.plan_jobs(root, conn, read_ahead=True, interpolating=True)
+    assert all(j.target_height <= 1200 for j in jobs)
+    # With no 4K cache to wait for, those titles interpolate from the original.
+    network = [j for j in jobs if j.title == "Network"]
+    assert [(j.fps, j.target_height, j.input) for j in network] == [(60, 720, network[0].source)]
+
+    key = str(network[0].source)
+    requested = upscale.plan_jobs(root, conn, priority=[key], read_ahead=True)[0]
+    assert (requested.key, requested.target_height, requested.head_s) == (key, 2160, 0)
+
+
+def test_4k_caches_come_after_every_cheaper_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(upscale, "BACKGROUND_4K", True)
+    root, conn = _catalog(tmp_path)
+    titles = [j.title for j in upscale.plan_jobs(root, conn, read_ahead=True)]
+    assert titles == ["Old", "Futurama", "Network", "Hot Rod"]
+
+
+def test_background_renders_stop_at_the_cache_and_requests_render_everything(tmp_path):
+    root, conn = _catalog(tmp_path)
+    jobs = upscale.plan_jobs(root, conn)
+    old = jobs[0]
+    assert old.title == "Old" and 0 < old.head_s < old.duration
+    assert old.estimated_bytes < replace(old, head_s=0).estimated_bytes
+    assert not upscale.needs_scratch(old)  # caches live in the library, not on scratch
+
+    requested = upscale.plan_jobs(root, conn, priority=[old.key])[0]
+    assert requested.key == old.key and requested.head_s == 0
+
+    directory = upscale.prepare_chunk_dir(old.output, tmp_path / "work", library=True)
+    assert not directory.is_symlink()
+    upscale.save_manifest(directory, {"chunks": [{"end_s": old.head_s / 2}]})
+    assert upscale.plan_jobs(root, conn)[0].key == old.key  # a half-made cache resumes
+    upscale.save_manifest(directory, {"chunks": [{"end_s": old.head_s}]})
+    assert old.key not in [j.key for j in upscale.plan_jobs(root, conn)]
+    assert upscale.plan_jobs(root, conn, priority=[old.key])[0].key == old.key
+
+
+def test_the_cache_shrinks_as_measured_renders_prove_faster(tmp_path):
+    root, conn = _catalog(tmp_path)
+    before = {j.title: j.head_s for j in upscale.plan_jobs(root, conn)}
+    timed = root / upscale.UPSCALED_DIR / "x.mkv.chunks"
+    chunk = {"start_s": 0.0, "end_s": 600.0, "work_s": 600.0}
+    upscale.save_manifest(timed, {"class": "ai-sd", "chunks": [chunk]})
+
+    assert upscale.measured_speeds(root) == {"ai-sd": 1.0}
+    assert upscale.plan_jobs(root, conn)[0].head_s < before["Old"]
+
+
+def test_a_requested_render_of_the_video_being_watched_runs_beside_it(tmp_path, monkeypatch):
+    beat = tmp_path / "playback"
+    upscale.note_playback(beat, video=Path("/v/a.mkv"))
+
+    assert upscale.companion("/v/a.mkv", ["/v/a.mkv"], beat)
+    assert upscale.companion("/v/a.mkv#60fps", ["/v/a.mkv#60fps"], beat)
+    assert not upscale.companion("/v/a.mkv", [], beat)  # not asked for
+    assert not upscale.companion("/v/b.mkv", ["/v/b.mkv"], beat)  # not what is playing
+    upscale.note_playback(beat)  # a bare heartbeat keeps what is playing
+    assert upscale.companion("/v/a.mkv", ["/v/a.mkv"], beat)
+
+    monkeypatch.setattr(ecu, "run_usage", lambda *_args: "--coexist ACTIVITY")
+    assert ecu.coexist_args(["ecu"], {}) == ["--coexist", "clockwork-stream"]
+    monkeypatch.setattr(ecu, "run_usage", lambda *_args: "--wait")
+    assert ecu.coexist_args(["ecu"], {}) == []
+
+
+def test_the_original_fills_in_at_the_render_size():
+    command = streaming.transcode_command(Path("/v/a.mkv"), Path("/tmp/x"), 3, "libx264", fill=2160)
+    assert "scale=-2:2160:flags=lanczos" in command[command.index("-vf") + 1]

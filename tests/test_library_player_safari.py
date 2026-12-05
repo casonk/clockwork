@@ -101,7 +101,7 @@ def player_url(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "LIBRARY_ROOT", root)
     monkeypatch.setattr(media, "CATALOG_DB", database)
     monkeypatch.setattr(media, "RENAME_JOURNAL", tmp_path / "journal.jsonl")
-    monkeypatch.setattr(pages.upscale, "note_playback", lambda: None)
+    monkeypatch.setattr(pages.upscale, "note_playback", lambda **_kwargs: None)
     monkeypatch.setitem(web_app.app.config, "SECRET_KEY", "test-secret")
     server = make_server("127.0.0.1", 0, web_app.app, threaded=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

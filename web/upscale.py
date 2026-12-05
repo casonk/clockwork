@@ -52,7 +52,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -156,6 +156,9 @@ class Job:
     # the file its frames come from. Audio and timing still come from ``source``.
     fps: int = 0
     input: Path | None = None
+    # A background render stops here: the read-ahead cache a viewer needs before the
+    # rest can be rendered while they watch. 0 renders the whole video.
+    head_s: float = 0.0
 
     @property
     def key(self) -> str:
@@ -170,7 +173,7 @@ class Job:
     def estimated_bytes(self) -> int:
         mbps = ESTIMATED_MBPS[2160 if self.target_height > 1200 else 1080]
         mbps *= FPS_BITRATE_FACTOR.get(self.fps, 1.0)
-        return int(mbps * 1_000_000 / 8 * self.duration)
+        return int(mbps * 1_000_000 / 8 * (self.head_s or self.duration))
 
 
 def fps_key(source: Path | str, fps: int) -> str:
@@ -293,12 +296,14 @@ def _within(path: Path, root: Path) -> bool:
         return False
 
 
-def prepare_chunk_dir(output: Path, work_root: Path = WORK_DIR) -> Path:
+def prepare_chunk_dir(output: Path, work_root: Path = WORK_DIR, *, library: bool = False) -> Path:
     """Return the resumable chunk directory, placing new work on scratch storage.
 
     A library-side symlink lets the web process find partial renders without
     knowing the worker's scratch configuration. A real legacy ``*.chunks``
-    directory remains usable until that interrupted render finishes.
+    directory remains usable until that interrupted render finishes. ``library``
+    puts new chunks beside the output instead: read-ahead caches are kept for every
+    video, far more than scratch storage holds.
     """
     pointer = chunk_dir(output)
     if pointer.is_symlink():
@@ -310,6 +315,9 @@ def prepare_chunk_dir(output: Path, work_root: Path = WORK_DIR) -> Path:
     elif pointer.exists():
         pointer.unlink()
 
+    if library:
+        pointer.mkdir(parents=True, exist_ok=True)
+        return pointer
     target = scratch_chunk_dir(output, work_root)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     pointer.parent.mkdir(parents=True, exist_ok=True)
@@ -345,6 +353,88 @@ def saved_chunks(output: Path) -> int:
         return 0
 
 
+# Background renders cache only the start of each video; "0" renders whole videos.
+READ_AHEAD = os.environ.get("CLOCKWORK_UPSCALE_READ_AHEAD", "1") != "0"
+READ_AHEAD_MARGIN = float(os.environ.get("CLOCKWORK_UPSCALE_READ_AHEAD_MARGIN", "0.15"))
+# 4K caches are nearly whole videos and need far more disk than the library has to
+# spare, so none are made unless this is "1". A requested 4K render still runs.
+BACKGROUND_4K = os.environ.get("CLOCKWORK_UPSCALE_BACKGROUND_4K", "0") == "1"
+MIN_HEAD_SECONDS = float(os.environ.get("CLOCKWORK_UPSCALE_MIN_HEAD_SECONDS", "120"))
+# The duty cycle of a render someone is watching; the temperature limits still apply.
+WATCH_DUTY = float(os.environ.get("CLOCKWORK_UPSCALE_WATCH_DUTY", "1.0"))
+# Share of its working speed a watched render keeps, with cooling pauses and the stream.
+WATCH_EFFICIENCY = float(os.environ.get("CLOCKWORK_UPSCALE_WATCH_EFFICIENCY", "0.7"))
+# Seconds of video rendered per second of work, until renders of a kind have been timed.
+DEFAULT_SPEEDS = {
+    "ai-sd": 0.7,
+    "ai-hd": 0.35,
+    "ai-4k": 0.11,
+    "fps-sd": 1.1,
+    "fps-hd": 0.4,
+    "fps-4k": 0.11,
+}
+MIN_TIMED_SECONDS = 120.0  # video timed before a measurement replaces the default
+
+
+def speed_class(fps: int, source_height: int, target: int) -> str:
+    """Renders that run at about the same speed."""
+    if target > 1200:
+        size = "4k"
+    elif fps:
+        size = "sd" if source_height <= 576 else "hd"
+    else:
+        size = "sd" if source_height <= 480 else "hd"
+    return f"{'fps' if fps else 'ai'}-{size}"
+
+
+def read_manifest(directory: Path) -> dict[str, Any]:
+    try:
+        manifest = json.loads((directory / MANIFEST).read_text())
+        return manifest if isinstance(manifest.get("chunks"), list) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def covered_seconds(output: Path) -> float:
+    """How far into the video the saved chunks of ``output`` reach."""
+    chunks = read_manifest(chunk_dir(output)).get("chunks")
+    try:
+        return float(chunks[-1]["end_s"]) if chunks else 0.0
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def measured_speeds(root: Path) -> dict[str, float]:
+    """Seconds of video per second of work, by speed class, from the chunks on disk."""
+    totals: dict[str, list[float]] = {}
+    for directory, names, _files in os.walk(root / UPSCALED_DIR):
+        for name in [n for n in names if n.endswith(".chunks")]:
+            names.remove(name)
+            manifest = read_manifest(Path(directory) / name)
+            for chunk in manifest.get("chunks", []):
+                if manifest.get("class") and chunk.get("work_s"):
+                    total = totals.setdefault(manifest["class"], [0.0, 0.0])
+                    total[0] += chunk["end_s"] - chunk["start_s"]
+                    total[1] += chunk["work_s"]
+    return {k: video / work for k, (video, work) in totals.items() if video >= MIN_TIMED_SECONDS}
+
+
+def head_seconds(duration: float, speed: float) -> float:
+    """The read-ahead cache for a video rendered at ``speed`` x playback while watched.
+
+    Playing from a cache of ``h`` seconds, the renderer has ``duration`` seconds to
+    make the remaining ``duration - h``, so ``h`` must be ``duration * (1 - speed)``.
+    Returns 0 when that leaves nothing worth deferring: render the whole video.
+    """
+    need = duration * max(0.0, 1.0 - speed / (1.0 + READ_AHEAD_MARGIN))
+    head = math.ceil(max(need, MIN_HEAD_SECONDS) / SEGMENT_SECONDS) * SEGMENT_SECONDS
+    return 0.0 if head >= duration - SEGMENT_SECONDS else float(head)
+
+
+def watch_speed(job_class: str, measured: Mapping[str, float]) -> float:
+    return measured.get(job_class, DEFAULT_SPEEDS[job_class]) * WATCH_EFFICIENCY
+
+
 def cleanup_scratch(work_root: Path = WORK_DIR, max_age_seconds: float = 7 * 86400) -> int:
     """Delete old unreferenced scratch directories; resumable renders stay."""
     try:
@@ -377,11 +467,18 @@ def cleanup_scratch(work_root: Path = WORK_DIR, max_age_seconds: float = 7 * 864
     return removed
 
 
-def note_playback(path: Path | None = None, now: float | None = None) -> None:
-    """Refresh the heartbeat used to keep background disk work out of playback."""
+def note_playback(
+    path: Path | None = None, now: float | None = None, video: Path | None = None
+) -> None:
+    """Refresh the heartbeat used to keep background disk work out of playback.
+
+    ``video`` names what is playing, so its own render can run alongside.
+    """
     path = path or PLAYBACK_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch(mode=0o600, exist_ok=True)
+    if video is not None:
+        path.write_text(str(video))
     if now is not None:
         os.utime(path, (now, now))
 
@@ -402,6 +499,21 @@ def playback_active(
     return active
 
 
+def companion(key: str, requests: list[str], path: Path | None = None) -> bool:
+    """Whether the render of ``key`` was asked for and its video is playing now."""
+    path = path or PLAYBACK_FILE
+    if key not in requests or not playback_active(path):
+        return False
+    try:
+        return path.read_text() == parse_key(key)[0]
+    except OSError:
+        return False
+
+
+def job_class(job: Job) -> str:
+    return speed_class(job.fps, job.source_height, job.target_height)
+
+
 def load_manifest(directory: Path, job: Job, rate: Fraction) -> dict[str, Any]:
     """The finished chunks of an interrupted render, or a fresh manifest.
 
@@ -414,6 +526,7 @@ def load_manifest(directory: Path, job: Job, rate: Fraction) -> dict[str, Any]:
         "target": job.target_height,
         "model": job.model,
         "rate": f"{rate.numerator}/{rate.denominator}",
+        "class": job_class(job),
         "chunks": [],
     }
     if job.fps:
@@ -426,7 +539,7 @@ def load_manifest(directory: Path, job: Job, rate: Fraction) -> dict[str, Any]:
     if manifest and all(manifest.get(k) == fresh.get(k) for k in identity):
         chunks = [c for c in manifest.get("chunks", []) if (directory / c["file"]).is_file()]
         if len(chunks) == len(manifest.get("chunks", [])):
-            return {**manifest, "output": str(job.output)}
+            return {**manifest, "output": str(job.output), "class": job_class(job)}
     _empty_directory(directory)
     return fresh
 
@@ -589,6 +702,7 @@ def plan_jobs(
     priority: Iterable[str] = (),
     *,
     interpolating: bool | None = None,
+    read_ahead: bool | None = None,
 ) -> list[Job]:
     """Every render still to do: AI versions and 60 fps versions, best value first.
 
@@ -597,7 +711,13 @@ def plan_jobs(
     60 fps render follows its AI version, whose frames it starts from; it starts
     from the original when there is no AI version to make or that render failed.
     120 fps is made only on request.
+
+    With ``read_ahead``, a render nobody asked for stops at the cache a viewer needs
+    (``Job.head_s``) and leaves the queue once it has that; a requested one renders
+    the whole video.
     """
+    read_ahead = READ_AHEAD if read_ahead is None else read_ahead
+    measured = measured_speeds(root) if read_ahead else {}
     failed = set(failed)
     requested = {path: index for index, path in enumerate(priority)}
     if interpolating is None:
@@ -609,12 +729,25 @@ def plan_jobs(
            WHERE f.height IS NOT NULL AND f.duration_s IS NOT NULL""").fetchall()
     jobs = []
 
-    def add(row: Any, job: Job) -> None:
+    def add(row: Any, job: Job) -> bool:
+        """Queue ``job``; False when there is nothing to do for it in the background."""
+        if read_ahead and job.key not in requested:
+            if job.target_height > 1200 and not BACKGROUND_4K:
+                return False
+            speed = watch_speed(job_class(job), measured)
+            head = head_seconds(job.duration, speed)
+            if head:
+                if covered_seconds(job.output) >= head - 0.5:
+                    return False
+                job = replace(job, head_s=head)
         # A chunk folder alone is not progress: one yielded before its first chunk is empty.
         resuming = 0 if saved_chunks(job.output) else 1
         jobs.append(
             (
                 requested.get(job.key, len(requested)),
+                # 4K caches are nearly whole videos and many times the size of the rest:
+                # every cheaper cache is made before the disk goes to them.
+                bool(job.head_s) and job.target_height > 1200,
                 # A render that was interrupted resumes before new ones start.
                 resuming,
                 title_priority(row).rank,
@@ -624,6 +757,7 @@ def plan_jobs(
                 job,
             )
         )
+        return True
 
     def add_frames(row: Any, source: Path, fps: int) -> None:
         if fps_key(source, fps) in failed:
@@ -658,8 +792,7 @@ def plan_jobs(
             except ValueError:
                 continue  # outside the library root
             if not output.exists():
-                upscaling = True
-                add(
+                upscaling = add(
                     row,
                     Job(
                         source,
@@ -673,7 +806,7 @@ def plan_jobs(
                 )
         if background in requested or (interpolating and not upscaling):
             add_frames(row, source, BACKGROUND_FPS)
-    return [job for *_key, job in sorted(jobs, key=lambda item: item[:5])]
+    return [job for *_key, job in sorted(jobs, key=lambda item: item[:6])]
 
 
 def free_bytes(path: Path) -> int:
@@ -713,8 +846,11 @@ def chunk_bytes(job: Job) -> int:
 
 
 def needs_scratch(job: Job) -> bool:
-    """Legacy real chunk directories finish in place; all new work uses scratch."""
+    """Real chunk directories finish in place and read-ahead caches stay in the library;
+    other new work uses scratch."""
     directory = chunk_dir(job.output)
+    if job.head_s and not directory.is_symlink():
+        return False
     return not (directory.is_dir() and not directory.is_symlink())
 
 
@@ -1230,11 +1366,13 @@ class Renderer:
         else:
             out_w, out_h = output_size(width, height, job.target_height)
             rate = source_rate
-        directory = prepare_chunk_dir(job.output, self.work_root)
+        directory = prepare_chunk_dir(job.output, self.work_root, library=bool(job.head_s))
         # ``rate``, chunk frames and ``done`` count output frames.
         manifest = load_manifest(directory, job, rate)
         save_manifest(directory, manifest)
         chunk_start = manifest["chunks"][-1]["end_s"] if manifest["chunks"] else 0.0
+        if job.head_s and chunk_start >= job.head_s - 0.5:
+            return
         done = sum(chunk["frames"] for chunk in manifest["chunks"])
         resumed, started = done, time.time()
         frame_bytes = width * height * 3
@@ -1252,6 +1390,8 @@ class Renderer:
                 ):
                     raise YieldToRequest
                 chunk_end = next_chunk_end(chunk_start, rate, fps)
+                if job.head_s:
+                    chunk_end = min(chunk_end, max(job.head_s, chunk_start + MIN_CHUNK_SECONDS))
                 want = frame_index(chunk_end, rate) - frame_index(chunk_start, rate)
                 name = f"{len(manifest['chunks']):06d}.mkv"
 
@@ -1278,6 +1418,7 @@ class Renderer:
                             "start_s": chunk_start,
                             "end_s": end_s,
                             "frames": got,
+                            "work_s": round(worked, 2),
                             "tail": tail,
                         }
                     )
@@ -1289,6 +1430,8 @@ class Renderer:
                 chunk_start = chunk_end
                 if self.yield_requested(job):
                     raise YieldToRequest
+                if job.head_s and chunk_start >= job.head_s - 0.5:
+                    return  # the read-ahead cache is complete
                 # The encoder is closed: the GPU drops to idle while resting.
                 self.throttle.rest(worked)
                 if self.stopping:
@@ -1638,11 +1781,23 @@ def render_leased(
         )
 
     renderer.throttle.on_cooling = cooling
-    renderer.yield_requested = lambda current: bool(
-        PAUSE_FILE.exists()
-        or playback_active()
-        or ((waiting := requests()) and waiting[0] != current.key)
-    )
+
+    def should_yield(current: Job) -> bool:
+        waiting = requests()
+        watched = companion(current.key, waiting)
+        renderer.throttle.duty = WATCH_DUTY if watched else DUTY
+        return bool(
+            PAUSE_FILE.exists()
+            # Playback of anything else gets the machine to itself.
+            or (playback_active() and not watched)
+            or (waiting and waiting[0] != current.key)
+            # Asked for while caching its start: begin again as a requested render.
+            or (current.head_s and current.key in waiting)
+        )
+
+    renderer.yield_requested = should_yield
+    if companion(job.key, requests()):
+        renderer.throttle.duty = WATCH_DUTY
     try:
         renderer.render(job, progress)
     except YieldToRequest:
@@ -1927,7 +2082,12 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
         base = {"state": "idle", "finished": finished}
         if not wait_while_paused(stopping.is_set, base) and stopping.is_set():
             break
-        if wait_while_playing(stopping.is_set, base):
+        if wait_while_playing(
+            stopping.is_set,
+            base,
+            active=lambda: playback_active()
+            and not any(companion(key, [key]) for key in load_priority()[:1]),
+        ):
             continue
         if stopping.is_set():
             break
@@ -1960,11 +2120,17 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
                 return 0
             wait_for_request(3600, stopping.is_set)
             continue
+        watched = companion(job.key, load_priority())
+        if playback_active() and not watched:
+            # The request for what is playing was not first in line: leave the machine alone.
+            wait_for_request(10, stopping.is_set)
+            continue
         priority = "interactive" if job.key in load_priority() else "batch"
         try:
             kept = saved_chunks(job.output)
             waited = time.time() - waiting_since.setdefault(job.key, time.time())
-            result = ecu.run_render(priority, root, db, min_free_gb, job.key, waited)
+            along = {"watched": True} if watched else {}
+            result = ecu.run_render(priority, root, db, min_free_gb, job.key, waited, **along)
             if result == 0 or saved_chunks(job.output) > kept:
                 waiting_since.pop(job.key, None)
             if result == ecu.REQUEUED:
@@ -2000,7 +2166,9 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             print(f"ECU render lease failed for {job.source}: {exc}", file=sys.stderr)
             write_status({**base, "state": "ecu-error", "next": job.title})
             return 2
-        drop_request(job.key)
+        # A finished read-ahead cache served no request; one made meanwhile must stay.
+        if not job.head_s or job.key in load_failed():
+            drop_request(job.key)
         if once:
             break
     write_status({"state": "stopped", "finished": finished})
@@ -2025,14 +2193,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "queue":
         conn = ml.connect(args.db)
         jobs = plan_jobs(args.root, conn, load_failed(), load_priority())
-        hours = sum(j.duration for j in jobs) / 3600
+        hours = sum(j.head_s or j.duration for j in jobs) / 3600
         size = sum(j.estimated_bytes for j in jobs) / 1024**4
         print(f"{len(jobs)} videos, {hours:.0f} h of video, about {size:.1f} TiB of output")
         for job in jobs[:25]:
             rate = f" {job.fps} fps" if job.fps else ""
+            cache = f"first {job.head_s / job.duration:.0%}" if job.head_s else "whole"
             print(
-                f"  {job.source_height}p -> {job.target_height}p{rate}  {job.model:28} "
-                f"{job.source.name}"
+                f"  {job.source_height}p -> {job.target_height}p{rate}  {cache:9} "
+                f"{job.model:28} {job.source.name}"
             )
         return 0
     if args.command == "render-job":
