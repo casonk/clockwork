@@ -58,6 +58,7 @@ FORWARDED = tuple(
         "CHUNK_WORK_SECONDS",
         "DENOISE",
         "WORK_MIN_FREE_GB",
+        "WATCH_DUTY",
     )
 ) + ("CLOCKWORK_LIBRARY_PLAYBACK_TIMEOUT",)
 # The first pull of the image (several GiB) happens inside this window.

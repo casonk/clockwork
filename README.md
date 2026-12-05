@@ -546,7 +546,8 @@ if needed, and causes the current render to yield after its next saved chunk.
 Title-wide requests keep episode order. The render resumes from its saved
 manifest after the requested work completes. Each episode render acquires an
 ECU lease: unattended work uses `batch` priority, requested work uses
-`interactive`, and both are preemptible by higher-priority live playback. A render
+`interactive`, and both are preemptible by higher-priority live playback, except a
+render of the video being watched (below). A render
 that waits for its lease without saving anything also escalates in the ECU's queue,
 one level per `CLOCKWORK_UPSCALE_ESCALATE_AFTER` (2h) up to
 `CLOCKWORK_UPSCALE_ESCALATE_TO` (`normal`); its age carries across requeues. The
@@ -557,6 +558,19 @@ work falls back to low OS priority.
 After a preemption the worker does not retry at once: it asks
 `ecu retry-after --json`, which rate limits preemptible leases with AIMD, and
 pauses (state `throttled`) until then, waking early for a render request.
+
+**Read-ahead caches.** In the background each video is rendered only as far as a
+viewer needs: the rest must be renderable while they watch, so the cache is
+`duration x (1 - speed)`, where `speed` is seconds of video per second of work
+(measured from saved chunks, with defaults until then), less a 15% margin and never
+under two minutes. 4K renders are made only on request: their caches would be nearly
+whole videos (`CLOCKWORK_UPSCALE_BACKGROUND_4K=1` caches them too, after all others).
+Titles bound for 4K still cache 60 fps from the original.
+Picking a half-made version in the player asks for the rest: that render runs at
+`CLOCKWORK_UPSCALE_WATCH_DUTY` (1.0, temperature limits still apply) beside the
+stream (`ecu run --coexist clockwork-stream`), and where it has not caught up the
+original plays, scaled to the same size. Playing anything else still pauses
+rendering. `CLOCKWORK_UPSCALE_READ_AHEAD=0` goes back to whole-video renders.
 
 The browser also posts a playback heartbeat every 15 seconds. This covers
 direct-play files, which do not have an HLS `ffmpeg` process for the ECU to

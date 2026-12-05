@@ -10,6 +10,11 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [manual:2026-12-05] **Cache 4K upscales again after the storage upgrade.** Background 4K renders are off:
+  with read-ahead caching their caches were about 93% of each video, about 4.7 TiB for 703 titles, against about
+  1.5 TiB free above the floor. Once there is room (or 4K renders much faster), set
+  `CLOCKWORK_UPSCALE_BACKGROUND_4K=1` and re-measure the sizes. Blocked on new storage. Files: `web/upscale.py`,
+  `config/upscale.env.local`.
 - [ ] [manual:2026-12-04] **Speed up 1080p and 4K frame-rate renders.** A 40 s clip took 282 s to render at 1080p60
   at full duty (about 8.5 fps), against 55 in-between frames per second for the network alone. Frames are decoded,
   generated, copied back and encoded largely in turn, and the temperature guard pauses on top. Measure the cooling

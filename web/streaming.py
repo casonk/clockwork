@@ -282,7 +282,10 @@ def transcode_command(
     encoder: str,
     quality: Profile = PROFILES[DEFAULT_PROFILE],
     fps: int | None = None,
+    fill: int | None = None,
 ) -> list[str]:
+    """``fill`` scales to that height, up if need be: the original standing in for a
+    part of a video that is not rendered yet."""
     start = start_index * SEGMENT_SECONDS
     keyframes = f"expr:gte(t,n_forced*{SEGMENT_SECONDS})"
     rate = [
@@ -302,7 +305,9 @@ def transcode_command(
         ]  # fmt: skip
     # 10-bit and other formats down to what H.264 decoders in browsers accept.
     filters = f"fps={fps},format=yuv420p" if fps else "format=yuv420p"
-    if quality.height:
+    if fill:
+        filters += f",scale=-2:{fill}:flags=lanczos"
+    elif quality.height:
         filters += f",scale=-2:'min({quality.height},ih)'"
     if source.suffix == PARTIAL_SUFFIX:
         # A render in progress: video from its chunks, audio from the original,
@@ -345,6 +350,7 @@ class Session:
     paused: bool = False
     source_mtime: float = 0.0
     fps: int | None = None  # None keeps the source frame rate
+    fill: int | None = None  # scale the original to this height (see transcode_command)
     last_access: float = field(default_factory=time.time)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -408,7 +414,13 @@ class StreamManager:
         self.sessions: dict[str, Session] = {}
         self.lock = threading.Lock()
 
-    def session(self, source: Path, quality: str | None = None, fps: int | None = None) -> Session:
+    def session(
+        self,
+        source: Path,
+        quality: str | None = None,
+        fps: int | None = None,
+        fill: int | None = None,
+    ) -> Session:
         chosen = profile(quality)
         stat = source.stat()
         partial = source.suffix == PARTIAL_SUFFIX
@@ -421,6 +433,8 @@ class StreamManager:
         )
         if fps:
             identity += f"|{fps}fps"
+        if fill:
+            identity += f"|fill{fill}"
         key = hashlib.sha256(identity.encode()).hexdigest()[:24]
         with self.lock:
             self._reap()
@@ -433,8 +447,10 @@ class StreamManager:
                 shutil.rmtree(directory, ignore_errors=True)
                 directory.mkdir(parents=True, exist_ok=True)
                 info = self.probe(source)
+                if fill:
+                    info = replace(info, height=fill)
                 session = Session(
-                    key, source, directory, info, for_source(chosen, info, fps), fps=fps
+                    key, source, directory, info, for_source(chosen, info, fps), fps=fps, fill=fill
                 )
                 session.source_mtime = stat.st_mtime
                 self.sessions[key] = session
@@ -449,10 +465,15 @@ class StreamManager:
             return session
 
     def segment(
-        self, source: Path, index: int, quality: str | None = None, fps: int | None = None
+        self,
+        source: Path,
+        index: int,
+        quality: str | None = None,
+        fps: int | None = None,
+        fill: int | None = None,
     ) -> Path | None:
         """Path of a finished segment, transcoding it first if needed; None on failure."""
-        session = self.session(source, quality, fps)
+        session = self.session(source, quality, fps, fill)
         if index < 0 or index >= segment_count(session.info.duration):
             return None
         target = session.directory / f"seg_{index}.ts"
@@ -486,7 +507,13 @@ class StreamManager:
         session.run_start = index
         encoder = self.encoder()
         command = transcode_command(
-            session.source, session.directory, index, encoder, session.quality, session.fps
+            session.source,
+            session.directory,
+            index,
+            encoder,
+            session.quality,
+            session.fps,
+            session.fill,
         )
         session.process = self.popen(
             command,
