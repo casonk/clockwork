@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The upscaler resumes only renders that saved something first: empty chunk folders no longer count as interrupted and no longer jump the queue.
+- A render waiting for its GPU lease now escalates in the ECU's queue (one level per 2 hours, up to `normal`), with its age carried across requeues. Needs a central-ecu with `ecu run --escalate-after`; older ones are used as before.
 - The library player has a **Frame rate** menu that streams any version at 15 fps, and gets motion-interpolated (RIFE) versions from the AI upscaler's queue: 60 fps for every video in the background, 120 fps (up to 1080p) only when selected. The queue now runs by title priority, animation last, and the player page shows each title's priority and a viewing recommendation. **Upgrade note:** put `flownet_v4.25.pkl` beside the other model weights (see README); in K3s mode rebuild and apply the image.
 - Grocery, shopping, and shared personal-list toggle/delete controls now reconcile the canonical JSON response in
   place instead of navigating and rebuilding the whole page; grocery favorites use the same path. A safe synthetic

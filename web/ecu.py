@@ -13,6 +13,10 @@ from typing import Any
 
 REQUEUED = 75
 FALLBACK_RETRY_S = 60.0  # when an installed ECU cannot say: wait rather than spin
+# A render waiting for its lease moves up one ECU queue level per interval, up to
+# ESCALATE_TO, so other batch and normal work cannot starve it. "0" turns it off.
+ESCALATE_AFTER = os.environ.get("CLOCKWORK_UPSCALE_ESCALATE_AFTER", "2h")
+ESCALATE_TO = os.environ.get("CLOCKWORK_UPSCALE_ESCALATE_TO", "normal")
 
 
 def _sibling_source(root: Path) -> Path | None:
@@ -41,12 +45,37 @@ def _command() -> tuple[list[str], dict[str, str]] | None:
     return [sys.executable, "-m", "central_ecu"], environment
 
 
+def escalation_args(ecu: list[str], environment: dict[str, str], waited_s: float) -> list[str]:
+    """Queue escalation options for ``ecu run``; none for an ECU without them."""
+    if ESCALATE_AFTER in ("", "0"):
+        return []
+    try:
+        usage = subprocess.run(
+            [*ecu, "run", "--help"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if "--escalate-after" not in (usage or ""):
+        return []
+    return [
+        "--escalate-after", ESCALATE_AFTER,
+        "--escalate-to", ESCALATE_TO,
+        "--waited", f"{max(waited_s, 0):.0f}s",
+    ]  # fmt: skip
+
+
 def run_render(
     priority: str,
     root: Path,
     db: Path,
     min_free_gb: float,
     source: Path,
+    waited_s: float = 0.0,
 ) -> int:
     """Run one resumable render; ECU preemption and queue yield request a retry."""
     # A configured launcher takes the same arguments as upscale.py and may run the render elsewhere.
@@ -83,6 +112,7 @@ def run_render(
             "clockwork-upscale",
             "--priority",
             priority,
+            *escalation_args(ecu, environment, waited_s),
             "--preemptible",
             "--cancel-before-start-file",
             os.environ.get(

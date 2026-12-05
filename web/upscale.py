@@ -337,6 +337,14 @@ def remove_chunk_dir(directory: Path, work_root: Path = WORK_DIR) -> None:
     shutil.rmtree(directory, ignore_errors=True)
 
 
+def saved_chunks(output: Path) -> int:
+    """How many finished chunks a render of ``output`` has kept."""
+    try:
+        return len(json.loads((chunk_dir(output) / MANIFEST).read_text())["chunks"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
 def cleanup_scratch(work_root: Path = WORK_DIR, max_age_seconds: float = 7 * 86400) -> int:
     """Delete old unreferenced scratch directories; resumable renders stay."""
     try:
@@ -602,7 +610,8 @@ def plan_jobs(
     jobs = []
 
     def add(row: Any, job: Job) -> None:
-        resuming = 0 if chunk_dir(job.output).is_dir() else 1
+        # A chunk folder alone is not progress: one yielded before its first chunk is empty.
+        resuming = 0 if saved_chunks(job.output) else 1
         jobs.append(
             (
                 requested.get(job.key, len(requested)),
@@ -1912,6 +1921,8 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
     if forgiven:
         print(f"forgave {forgiven} failure(s) caused by an unusable GPU", file=sys.stderr)
     cleanup_scratch()
+    # When each render last started waiting without saving anything, for ECU escalation.
+    waiting_since: dict[str, float] = {}
     while not stopping.is_set():
         base = {"state": "idle", "finished": finished}
         if not wait_while_paused(stopping.is_set, base) and stopping.is_set():
@@ -1951,7 +1962,11 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             continue
         priority = "interactive" if job.key in load_priority() else "batch"
         try:
-            result = ecu.run_render(priority, root, db, min_free_gb, job.key)
+            kept = saved_chunks(job.output)
+            waited = time.time() - waiting_since.setdefault(job.key, time.time())
+            result = ecu.run_render(priority, root, db, min_free_gb, job.key, waited)
+            if result == 0 or saved_chunks(job.output) > kept:
+                waiting_since.pop(job.key, None)
             if result == ecu.REQUEUED:
                 if once:
                     break

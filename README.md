@@ -546,7 +546,10 @@ if needed, and causes the current render to yield after its next saved chunk.
 Title-wide requests keep episode order. The render resumes from its saved
 manifest after the requested work completes. Each episode render acquires an
 ECU lease: unattended work uses `batch` priority, requested work uses
-`interactive`, and both are preemptible by higher-priority live playback. The
+`interactive`, and both are preemptible by higher-priority live playback. A render
+that waits for its lease without saving anything also escalates in the ECU's queue,
+one level per `CLOCKWORK_UPSCALE_ESCALATE_AFTER` (2h) up to
+`CLOCKWORK_UPSCALE_ESCALATE_TO` (`normal`); its age carries across requeues. The
 systemd service is only the queue coordinator; its pause-file consumer
 cooperatively yields when an external lease needs the GPU. The episode render
 skips that consumer for its own lease. If the ECU is unavailable, unattended
