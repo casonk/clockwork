@@ -284,8 +284,12 @@ def test_interrupted_renders_resume_before_new_ones(tmp_path):
     root, conn = _catalog(tmp_path)
     jobs = upscale.plan_jobs(root, conn)
     hot_rod = next(j for j in jobs if j.title == "Hot Rod")
-    upscale.chunk_dir(hot_rod.output).mkdir(parents=True)
+    directory = upscale.chunk_dir(hot_rod.output)
+    directory.mkdir(parents=True)
 
+    # Nothing saved yet: an empty chunk folder does not jump the queue.
+    assert [j.title for j in upscale.plan_jobs(root, conn)] == [j.title for j in jobs]
+    upscale.save_manifest(directory, {"chunks": [{"file": "000000.mkv"}]})
     assert [j.title for j in upscale.plan_jobs(root, conn)][0] == "Hot Rod"
     requested = [str(jobs[1].source)]
     assert upscale.plan_jobs(root, conn, priority=requested)[0].title == jobs[1].title
@@ -540,11 +544,13 @@ def test_requested_render_uses_interactive_preemptible_ecu_lease(tmp_path, monke
             },
         ),
     )
+    monkeypatch.setattr(ecu, "escalation_args", lambda *_args: ["--escalate-after", "2h"])
     source = tmp_path / "episode.mkv"
 
     result = ecu.run_render("interactive", tmp_path, tmp_path / "catalog.db", 100, source)
 
     assert result == 0
+    assert calls[0][0][calls[0][0].index("--escalate-after") + 1] == "2h"
     command, options = calls[0]
     assert command[:4] == ["ecu", "run", "--gpu", "quiet"]
     assert command[command.index("--priority") + 1] == "interactive"
@@ -635,6 +641,23 @@ def _fake_ecu_subprocess(monkeypatch, run):
         "subprocess",
         type("FakeSubprocess", (), {**vars(subprocess), "run": staticmethod(run)}),
     )
+
+
+def test_escalation_is_passed_only_to_an_ecu_that_has_it(monkeypatch):
+    usage = ["--escalate-after DURATION"]
+
+    def run(command, **kwargs):
+        assert command == ["ecu", "run", "--help"]
+        return subprocess.CompletedProcess(command, 0, usage[0], "")
+
+    _fake_ecu_subprocess(monkeypatch, run)
+    assert ecu.escalation_args(["ecu"], {}, 5400.4) == [
+        "--escalate-after", "2h", "--escalate-to", "normal", "--waited", "5400s",
+    ]  # fmt: skip
+    usage[0] = "--wait"
+    assert ecu.escalation_args(["ecu"], {}, 5400) == []
+    monkeypatch.setattr(ecu, "ESCALATE_AFTER", "0")
+    assert ecu.escalation_args(["ecu"], {}, 5400) == []
 
 
 def test_retry_after_asks_central_ecu(monkeypatch):
@@ -890,3 +913,45 @@ def test_a_lease_pause_is_acknowledged_during_playback(tmp_path, monkeypatch):
     )
     assert acknowledged == [True] and not paused.exists()
     assert states == ["playback", "paused", "playback"]
+
+
+@pytest.mark.parametrize(("progress", "second_wait"), [(False, 7200.0), (True, 0.0)])
+def test_a_render_keeps_its_age_for_escalation_until_it_saves_something(
+    tmp_path, monkeypatch, progress, second_wait
+):
+    root, _conn = _catalog(tmp_path)
+    clock, waited, kept = [1000.0], [], [0]
+    monkeypatch.setattr(upscale.time, "time", lambda: clock[0])
+    for name, value in (
+        ("has_room", True), ("has_scratch_room", True), ("wait_while_playing", False),
+        ("wait_while_paused", False), ("cleanup_scratch", 0),
+    ):  # fmt: skip
+        monkeypatch.setattr(upscale, name, lambda *_a, _v=value, **_k: _v)
+    monkeypatch.setattr(upscale, "write_status", lambda *_a, **_k: None)
+    monkeypatch.setattr(upscale, "saved_chunks", lambda _output: kept[0])
+
+    def run_render(*args):
+        waited.append(args[-1])
+        if len(waited) == 2:
+            signal.raise_signal(signal.SIGTERM)
+        return ecu.REQUEUED
+
+    # With progress, the chunk is saved during the first attempt.
+    def first_then(*args):
+        result = run_render(*args)
+        if progress and len(waited) == 1:
+            kept[0] += 1
+        return result
+
+    monkeypatch.setattr(upscale.ecu, "run_render", first_then)
+    monkeypatch.setattr(
+        upscale, "pause_after_requeue", lambda *a: clock.__setitem__(0, clock[0] + 7200)
+    )
+    old_term, old_int = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        assert upscale.run(root, tmp_path / "lib.sqlite", 0) == 0
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+
+    assert waited == [0.0, second_wait]
