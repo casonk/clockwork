@@ -10,6 +10,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [codecov:2026-12-05] **Raise patch coverage on PR #270: 55.3505% patched, 242 changed lines have no test coverage.** Files: web/upscale.py (100 missing, 60%), web/rife/ifnet_v4_25.py (91 missing, 0%), web/interpolate.py (32 missing, 57.89%), web/library_pages.py (10 missing, 88.37%), web/rife/warplayer.py (9 missing, 0%). Add tests for the uncovered lines. (codecov-pr:270, https://github.com/casonk/clockwork/pull/270#issuecomment-7428494074)
 - [ ] [manual:2026-12-01] **Cope with GitHub macOS runners that are never assigned.** On PR #263 an iPad
   Simulator job and both macOS install checks ended after about 15 minutes with "The job was not
   acquired by Runner of type hosted even after multiple attempts", without running a step; GitHub
