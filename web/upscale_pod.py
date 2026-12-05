@@ -541,7 +541,7 @@ def render_one(
     conn = ml.connect(db)
     jobs = upscale.plan_jobs(root, conn, upscale.load_failed(), upscale.load_priority())
     conn.close()
-    job = next((candidate for candidate in jobs if candidate.source == source), None)
+    job = next((candidate for candidate in jobs if candidate.key == str(source)), None)
     if job is None:
         return 0
     settings = settings or load_settings(root)
@@ -558,14 +558,15 @@ def render_one(
         print("render pod cannot use its folders: " + "; ".join(problems), file=sys.stderr)
         return upscale.GPU_UNAVAILABLE
     level = pod_level(settings, context)
-    label = context(source)
-    if label is not None and not pod_can_use(label, level):
-        upscale.record_failure(
-            source,
-            f"the render pod cannot read this file ({label}); run: "
-            f"chcon -t {POD_CACHE_TYPE} -l {level} on it, then request it again",
-        )
-        return 0
+    for needed in dict.fromkeys((job.source, job.frames_from)):
+        label = context(needed)
+        if label is not None and not pod_can_use(label, level):
+            upscale.record_failure(
+                source,
+                f"the render pod cannot read {needed.name} ({label}); run: "
+                f"chcon -t {POD_CACHE_TYPE} -l {level} on it, then request it again",
+            )
+            return 0
 
     kube = kube or Kubectl()
     if stop is None:

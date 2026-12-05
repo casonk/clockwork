@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -363,11 +364,11 @@ def test_stream_routes_serve_playlist_segments_and_subtitles(client, probed, tmp
     calls = []
 
     class FakeManager:
-        def session(self, source, quality=None):
+        def session(self, source, quality=None, fps=None):
             calls.append(("session", quality))
             return probed.Session("k", source, tmp_path, probed.probe_media(source))
 
-        def segment(self, source, index, quality=None):
+        def segment(self, source, index, quality=None, fps=None):
             calls.append(("segment", index, quality))
             return segment_file if index == 1 else None
 
@@ -563,7 +564,7 @@ def test_ai_render_appears_in_quality_menu_and_streams(
     sources = []
 
     class FakeManager:
-        def session(self, src, quality=None):
+        def session(self, src, quality=None, fps=None):
             sources.append(src)
             return probed.Session("k", src, tmp_path, probed.probe_media(src))
 
@@ -714,7 +715,7 @@ def test_a_render_in_progress_can_be_watched(client, library, probed, ai_files, 
     sources = []
 
     class FakeManager:
-        def session(self, src, quality=None):
+        def session(self, src, quality=None, fps=None):
             sources.append(src)
             info = pages.streaming.probe_partial(src)
             return pages.streaming.Session("k", src, library, info)
@@ -723,6 +724,55 @@ def test_a_render_in_progress_can_be_watched(client, library, probed, ai_files, 
     playlist = client.get("/library/stream" + rel + "/index.m3u8?q=original&v=ai-4k")
     assert playlist.status_code == 200 and sources[-1] == directory / "chunks.ffconcat"
     assert playlist.get_data(as_text=True).count("seg/") == 10  # 60 s in 6 s segments
+
+
+@pytest.fixture
+def interpolation_model(tmp_path, monkeypatch):
+    models = tmp_path / "models"
+    _touch(models / pages.upscale.interpolate.WEIGHTS)
+    monkeypatch.setattr(pages.upscale, "MODEL_DIR", models)
+
+
+def test_player_offers_15_fps_and_generates_higher_frame_rates(
+    client, library, probed, ai_files, interpolation_model, tmp_path, monkeypatch
+):
+    upscale = pages.upscale
+    rel = "/shows/Breaking Bad (2008)/Season 01/Breaking_Bad_S01E01_1080p.mkv"
+    source = library / rel.lstrip("/")
+    info = probed.probe_media(source)
+    monkeypatch.setattr(probed, "probe_media", lambda _path: replace(info, frame_rate=23.976))
+    monkeypatch.setattr(pages, "_start_upscale_service", lambda: "")
+
+    html = client.get("/library/play" + rel).get_data(as_text=True)
+    assert '<option value="15">15 fps</option>' in html
+    assert "≋ 60 fps" in html and "≋ 120 fps" in html
+    assert "render priority: " in html and "Recommendation:" in html
+    assert 'value="60fps"' not in html
+
+    assert (
+        client.post(
+            "/library/play" + rel + "/framerate/90", data={"csrf_token": _csrf(client)}
+        ).status_code
+        == 404
+    )
+    _touch(upscale.variant_path(library, source, "60fps"))
+    html = client.get("/library/play" + rel).get_data(as_text=True)
+    # Offered after Original: a smoothed version is never what plays unasked.
+    assert html.index('value="original"') < html.index('value="60fps"')
+
+    class FakeManager:
+        def session(self, src, quality=None, fps=None):
+            return probed.Session("k", src, tmp_path, probed.probe_media(src), fps=fps)
+
+    monkeypatch.setattr(probed, "manager", lambda: FakeManager())
+    playlist = client.get("/library/stream" + rel + "/index.m3u8?q=original&v=60fps&f=15")
+    assert "seg/0.ts?q=original&v=60fps&f=15" in playlist.get_data(as_text=True)
+    assert client.get("/library/stream" + rel + "/index.m3u8?f=12").status_code == 404
+    response = client.post(
+        "/library/play" + rel + "/framerate/120", data={"csrf_token": _csrf(client)}
+    )
+    assert response.status_code == 302
+    assert upscale.load_priority() == [upscale.fps_key(source, 120)]
 
 
 def test_play_page_resumes_from_the_saved_position(client, probed):

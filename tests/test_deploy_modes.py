@@ -20,7 +20,13 @@ DEPLOY = REPO / "deploy" / "deploy.sh"
 UNIT = "clockwork-upscale.service"
 K3S_STEPS = ["prepare-host.sh", "build-image.sh", "apply.sh", "verify.sh"]
 EXTRA_STUBS = ["handover.sh"]
-SOURCES = ["web/upscale.py", "web/ecu.py", "web/media_library.py"]
+SOURCES = [
+    "web/upscale.py",
+    "web/ecu.py",
+    "web/media_library.py",
+    "web/interpolate.py",
+    "web/rife",
+]
 PREFIX = "CLOCKWORK_UPSCALE"
 STATE_NAME = "clockwork-upscale"
 

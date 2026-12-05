@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The library player has a **Frame rate** menu that streams any version at 15 fps, and gets motion-interpolated (RIFE) versions from the AI upscaler's queue: 60 fps for every video in the background, 120 fps (up to 1080p) only when selected. The queue now runs by title priority, animation last, and the player page shows each title's priority and a viewing recommendation. **Upgrade note:** put `flownet_v4.25.pkl` beside the other model weights (see README); in K3s mode rebuild and apply the image.
 - Grocery, shopping, and shared personal-list toggle/delete controls now reconcile the canonical JSON response in
   place instead of navigating and rebuilding the whole page; grocery favorites use the same path. A safe synthetic
   nonce endpoint lets Tachometer measure request-to-visible-state latency without touching owner lists.

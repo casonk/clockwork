@@ -10,6 +10,10 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [manual:2026-12-04] **Speed up 1080p and 4K frame-rate renders.** A 40 s clip took 282 s to render at 1080p60
+  at full duty (about 8.5 fps), against 55 in-between frames per second for the network alone. Frames are decoded,
+  generated, copied back and encoded largely in turn, and the temperature guard pauses on top. Measure the cooling
+  share, then try writing to the encoder from its own thread. File: `web/upscale.py`.
 - [ ] [manual:2026-12-01] **Cope with GitHub macOS runners that are never assigned.** On PR #263 an iPad
   Simulator job and both macOS install checks ended after about 15 minutes with "The job was not
   acquired by Runner of type hosted even after multiple attempts", without running a step; GitHub

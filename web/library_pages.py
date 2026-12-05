@@ -546,7 +546,20 @@ def play_page(rel: str):
         variant = "ai-4k" if label == "AI 4K" else "ai-1080p"
         qualities.insert(0, {"name": variant, "label": f"✨ {label} (experimental)", "kbps": None})
     previous, following = _neighbours(video)
-    ai = _ai_state(info, media.height or info["height"], _ai_snapshot())
+    snapshot = _ai_snapshot()
+    ai = _ai_state(info, media.height or info["height"], snapshot)
+    smooth = _smooth_states(info, media, snapshot)
+    ready = [variant for variant, _path in upscale.frame_versions(_root(), _root() / _rel(video))]
+    ready += [s["variant"] for s in smooth if s.get("partial_clock") and s["variant"] not in ready]
+    # Listed after Original, so a smoothed version is never what plays unasked.
+    after = next(i for i, q in enumerate(qualities) if q["name"] == "original") + 1
+    for variant in reversed(ready):
+        partial = next(
+            (s for s in smooth if s["variant"] == variant and s["state"] != "ready"), None
+        )
+        note = f"rendering: first {partial['partial_clock']}" if partial else "experimental"
+        label = f"≋ {upscale.variant_label(variant)} ({note})"
+        qualities.insert(after, {"name": variant, "label": label, "kbps": None})
     if ai and ai.get("partial_seconds"):
         variant = "ai-4k" if ai["target"] == 2160 else "ai-1080p"
         ai["variant"] = variant
@@ -571,8 +584,83 @@ def play_page(rel: str):
         previous=previous,
         following=following,
         ai=ai,
-        live=[q for q in qualities if not q["name"].startswith("ai-") and q["name"] != "original"],
+        live=[q for q in qualities if q["name"] != "original" and q["name"] in streaming.PROFILES],
+        smooth=smooth,
+        advice=_title_advice(info),
+        frame_rates=[rate for rate in streaming.FRAME_RATES if (media.frame_rate or 99) > rate],
     )
+
+
+def _title_advice(info: dict):
+    """The title's render priority and viewing recommendation, if it is catalogued."""
+    conn = _catalog()
+    if conn is None:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT t.category, t.genres FROM files f JOIN titles t ON t.folder = f.folder"
+            " WHERE f.path = ?",
+            (info["source"],),
+        ).fetchone()
+    finally:
+        conn.close()
+    return upscale.title_priority(row) if row else None
+
+
+def _smooth_states(info: dict, media, snapshot: dict) -> list[dict]:
+    """The higher frame rate versions this video could have, and where each stands."""
+    height = media.height or info["height"]
+    if not height:
+        return []
+    source = Path(info["source"])
+    states = []
+    for fps in upscale.interpolate.TARGETS:
+        if not upscale.interpolate.worth_interpolating(media.frame_rate or 0, fps):
+            continue
+        state = upscale.frame_state(_root(), source, height, fps, **snapshot)
+        if state is None:
+            continue
+        if state["state"] != "ready":
+            partial = upscale.variant_path(_root(), source, state["variant"])
+            listing = upscale.chunk_dir(partial) / upscale.CONCAT_LIST
+            if listing.is_file():
+                state["partial_clock"] = _clock(streaming.probe_partial(listing).duration)
+        if state.get("eta_seconds"):
+            state["eta"] = f"{max(round(state['eta_seconds'] / 60), 1)} min"
+        states.append(state)
+    return states
+
+
+@library_pages.post("/library/play/<path:rel>/framerate/<int:fps>")
+def request_frame_rate(rel: str, fps: int):
+    video = _resolve(rel)
+    if not video.is_file() or video.suffix.lower() not in ml.VIDEO_EXTS:
+        abort(404)
+    if fps not in upscale.interpolate.TARGETS:
+        abort(404)
+    conn = _catalog()
+    try:
+        info = _file_info(conn, video)
+    finally:
+        if conn is not None:
+            conn.close()
+    media = streaming.probe_media(video)
+    state = next((s for s in _smooth_states(info, media, _ai_snapshot()) if s["fps"] == fps), None)
+    if state is None:
+        flash(f"This video has no use for a {fps} fps version.")
+    elif state["state"] == "ready":
+        flash(f"{state['label']} is already available in the quality menu.", "success")
+    elif state["state"] == "rendering":
+        flash(f"{state['label']} is rendering now.", "success")
+    elif not (upscale.MODEL_DIR / upscale.interpolate.WEIGHTS).is_file():
+        flash(f"The interpolation model {upscale.interpolate.WEIGHTS} is not installed.", "error")
+    else:
+        key = upscale.fps_key(info["source"], fps)
+        position = upscale.request_render(key)
+        ahead = "next" if position == 0 else f"after {position} other request(s)"
+        start_note = _start_upscale_service()
+        flash(f"{state['label']} queued {ahead}." + start_note, "success")
+    return redirect(url_for("library_pages.play_page", rel=_rel(video)))
 
 
 def _log_view(video: Path, position: float, duration: float, source: str = "viewer"):
@@ -658,12 +746,9 @@ def request_upscale(rel: str):
     return redirect(url_for("library_pages.play_page", rel=_rel(video)))
 
 
-AI_VARIANTS = {"ai-4k": 2160, "ai-1080p": 1080}
-
-
 def _variant_arg() -> str:
     variant = request.args.get("v", "")
-    if variant and variant not in AI_VARIANTS:
+    if variant and not upscale.VARIANT.fullmatch(variant):
         abort(404)
     return variant
 
@@ -675,14 +760,14 @@ def _stream_source(rel: str) -> Path:
         abort(404)
     variant = _variant_arg()
     if variant:
-        rendered = upscale.output_path(_root(), _root() / _rel(video), AI_VARIANTS[variant])
+        rendered = upscale.variant_path(_root(), _root() / _rel(video), variant)
         if rendered.is_file():
             return rendered
         # Still rendering: stream the chunks finished so far.
-        partial = upscale.partial_render(_root(), _root() / _rel(video), AI_VARIANTS[variant])
-        if partial is None:
+        listing = upscale.chunk_dir(rendered) / upscale.CONCAT_LIST
+        if not listing.is_file() or streaming.probe_partial(listing).duration <= 0:
             abort(404)
-        return partial[0]
+        return listing
     return video
 
 
@@ -693,13 +778,23 @@ def _quality_arg() -> str:
     return name
 
 
+def _fps_arg() -> int | None:
+    value = request.args.get("f", "")
+    if not value:
+        return None
+    if value not in map(str, streaming.FRAME_RATES):
+        abort(404)
+    return int(value)
+
+
 @library_pages.get("/library/stream/<path:rel>/index.m3u8")
 def stream_playlist(rel: str):
     upscale.note_playback()
     quality = _quality_arg()
     variant = _variant_arg()
-    session = streaming.manager().session(_stream_source(rel), quality)
-    suffix = f"?q={quality}" + (f"&v={variant}" if variant else "")
+    fps = _fps_arg()
+    session = streaming.manager().session(_stream_source(rel), quality, fps)
+    suffix = f"?q={quality}" + (f"&v={variant}" if variant else "") + (f"&f={fps}" if fps else "")
     playlist = streaming.vod_playlist(session.info.duration, lambda i: f"seg/{i}.ts{suffix}")
     return Response(
         playlist,
@@ -739,10 +834,11 @@ def stream_segment(rel: str, index: int):
     upscale.note_playback()
     source = _stream_source(rel)
     quality = _quality_arg()
-    segment = streaming.manager().segment(source, index, quality)
+    fps = _fps_arg()
+    segment = streaming.manager().segment(source, index, quality, fps)
     if segment is None:
         abort(503, description="The segment could not be transcoded in time.")
-    _note_segment(rel, index, streaming.manager().session(source, quality).info.duration)
+    _note_segment(rel, index, streaming.manager().session(source, quality, fps).info.duration)
     return send_file(segment, mimetype="video/mp2t", max_age=3600)
 
 

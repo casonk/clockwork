@@ -58,6 +58,11 @@ class MediaInfo:
     audio_codec: str | None
     text_subtitles: tuple[tuple[int, str], ...] = ()  # (subtitle stream index, language)
     height: int | None = None
+    frame_rate: float | None = None
+
+
+# Lower frame rates the player offers, made while streaming.
+FRAME_RATES = (15,)
 
 
 PARTIAL_SUFFIX = ".ffconcat"
@@ -91,6 +96,7 @@ def probe_partial(path: Path) -> MediaInfo:
         pixel_format="yuv420p",
         audio_codec="aac",
         height=int(header.get("height", 0)) or None,
+        frame_rate=float(header.get("fps", 0)) or None,
     )
 
 
@@ -105,7 +111,8 @@ def probe_media(
             "-v",
             "error",
             "-show_entries",
-            "format=duration:stream=codec_type,codec_name,pix_fmt,height:stream_tags=language",
+            "format=duration:stream=codec_type,codec_name,pix_fmt,height,avg_frame_rate"
+            ":stream_tags=language",
             "-of",
             "json",
             str(path),
@@ -133,7 +140,16 @@ def probe_media(
         audio_codec=audio.get("codec_name"),
         text_subtitles=text_subtitles,
         height=video.get("height"),
+        frame_rate=_frame_rate(video.get("avg_frame_rate")),
     )
+
+
+def _frame_rate(value: str | None) -> float | None:
+    frames, _, seconds = (value or "").partition("/")
+    try:
+        return float(frames) / float(seconds or 1) or None
+    except (ValueError, ZeroDivisionError):
+        return None
 
 
 def plays_directly(info: MediaInfo) -> bool:
@@ -175,8 +191,17 @@ def profile(name: str | None) -> Profile:
     return PROFILES.get(name or DEFAULT_PROFILE, PROFILES[DEFAULT_PROFILE])
 
 
-def for_source(quality: Profile, info: MediaInfo) -> Profile:
-    """Original keeps the source resolution, so give 4K and 1440p sources more bits."""
+def for_source(quality: Profile, info: MediaInfo, fps: int | None = None) -> Profile:
+    """Give high frame rate sources more bits, and so 4K and 1440p ones kept at Original."""
+    rate = fps or info.frame_rate or 0
+    if rate > 45:
+        factor = 2.0 if rate > 90 else 1.5
+        quality = replace(quality, maxrate_kbps=round(_sized(quality, info).maxrate_kbps * factor))
+        return quality
+    return _sized(quality, info)
+
+
+def _sized(quality: Profile, info: MediaInfo) -> Profile:
     if quality.height is not None or not info.height:
         return quality
     if info.height > 1800:
@@ -256,6 +281,7 @@ def transcode_command(
     start_index: int,
     encoder: str,
     quality: Profile = PROFILES[DEFAULT_PROFILE],
+    fps: int | None = None,
 ) -> list[str]:
     start = start_index * SEGMENT_SECONDS
     keyframes = f"expr:gte(t,n_forced*{SEGMENT_SECONDS})"
@@ -275,7 +301,7 @@ def transcode_command(
             "-sc_threshold", "0",
         ]  # fmt: skip
     # 10-bit and other formats down to what H.264 decoders in browsers accept.
-    filters = "format=yuv420p"
+    filters = f"fps={fps},format=yuv420p" if fps else "format=yuv420p"
     if quality.height:
         filters += f",scale=-2:'min({quality.height},ih)'"
     if source.suffix == PARTIAL_SUFFIX:
@@ -318,6 +344,7 @@ class Session:
     last_index: int = 0
     paused: bool = False
     source_mtime: float = 0.0
+    fps: int | None = None  # None keeps the source frame rate
     last_access: float = field(default_factory=time.time)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -381,7 +408,7 @@ class StreamManager:
         self.sessions: dict[str, Session] = {}
         self.lock = threading.Lock()
 
-    def session(self, source: Path, quality: str | None = None) -> Session:
+    def session(self, source: Path, quality: str | None = None, fps: int | None = None) -> Session:
         chosen = profile(quality)
         stat = source.stat()
         partial = source.suffix == PARTIAL_SUFFIX
@@ -392,6 +419,8 @@ class StreamManager:
             if partial
             else f"{source}|{stat.st_size}|{stat.st_mtime}|{chosen.name}"
         )
+        if fps:
+            identity += f"|{fps}fps"
         key = hashlib.sha256(identity.encode()).hexdigest()[:24]
         with self.lock:
             self._reap()
@@ -404,7 +433,9 @@ class StreamManager:
                 shutil.rmtree(directory, ignore_errors=True)
                 directory.mkdir(parents=True, exist_ok=True)
                 info = self.probe(source)
-                session = Session(key, source, directory, info, for_source(chosen, info))
+                session = Session(
+                    key, source, directory, info, for_source(chosen, info, fps), fps=fps
+                )
                 session.source_mtime = stat.st_mtime
                 self.sessions[key] = session
                 self._enforce_limit(keep=key)
@@ -417,9 +448,11 @@ class StreamManager:
             session.last_access = self.clock()
             return session
 
-    def segment(self, source: Path, index: int, quality: str | None = None) -> Path | None:
+    def segment(
+        self, source: Path, index: int, quality: str | None = None, fps: int | None = None
+    ) -> Path | None:
         """Path of a finished segment, transcoding it first if needed; None on failure."""
-        session = self.session(source, quality)
+        session = self.session(source, quality, fps)
         if index < 0 or index >= segment_count(session.info.duration):
             return None
         target = session.directory / f"seg_{index}.ts"
@@ -453,7 +486,7 @@ class StreamManager:
         session.run_start = index
         encoder = self.encoder()
         command = transcode_command(
-            session.source, session.directory, index, encoder, session.quality
+            session.source, session.directory, index, encoder, session.quality, session.fps
         )
         session.process = self.popen(
             command,

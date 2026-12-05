@@ -54,6 +54,8 @@ def _isolated_upscale_lists(tmp_path_factory, monkeypatch):
         if source and Path(source) == upscaler:
             monkeypatch.setattr(module, "PRIORITY_FILE", directory / "priority.json")
             monkeypatch.setattr(module, "FAILED_FILE", directory / "failed.json")
+            # Installed interpolation weights add background renders; tests opt in.
+            monkeypatch.setattr(module, "MODEL_DIR", directory / "models")
 
 
 @pytest.fixture(autouse=True)

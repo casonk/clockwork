@@ -51,12 +51,16 @@ testpaths = ["tests"]
 pythonpath = ["src", "."]
 
 [tool.black]
+force-exclude = "web/rife/(ifnet_v4_25|warplayer)\\.py"
 line-length = 100
 target-version = ["py311"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Vendored model code stays as upstream wrote it.
+extend-exclude = ["web/rife/ifnet_v4_25.py", "web/rife/warplayer.py"]
+force-exclude = true
 
 [tool.ruff.format]
 quote-style = "double"
