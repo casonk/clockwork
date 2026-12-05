@@ -734,7 +734,7 @@ def interpolation_model(tmp_path, monkeypatch):
 
 
 def test_player_offers_15_fps_and_generates_higher_frame_rates(
-    client, library, probed, ai_files, interpolation_model, monkeypatch
+    client, library, probed, ai_files, interpolation_model, tmp_path, monkeypatch
 ):
     upscale = pages.upscale
     rel = "/shows/Breaking Bad (2008)/Season 01/Breaking_Bad_S01E01_1080p.mkv"
@@ -760,6 +760,11 @@ def test_player_offers_15_fps_and_generates_higher_frame_rates(
     # Offered after Original: a smoothed version is never what plays unasked.
     assert html.index('value="original"') < html.index('value="60fps"')
 
+    class FakeManager:
+        def session(self, src, quality=None, fps=None):
+            return probed.Session("k", src, tmp_path, probed.probe_media(src), fps=fps)
+
+    monkeypatch.setattr(probed, "manager", lambda: FakeManager())
     playlist = client.get("/library/stream" + rel + "/index.m3u8?q=original&v=60fps&f=15")
     assert "seg/0.ts?q=original&v=60fps&f=15" in playlist.get_data(as_text=True)
     assert client.get("/library/stream" + rel + "/index.m3u8?f=12").status_code == 404
