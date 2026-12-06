@@ -1190,3 +1190,96 @@ def test_the_overflow_sweep_does_nothing_without_its_disk_or_catalog(disks, tmp_
     overflow.rename(tmp_path / "unmounted")
     assert upscale.sweep_overflow(conn, now=60 * DAY) == 0
     assert job.output.is_symlink()
+
+
+@pytest.fixture
+def delays(monkeypatch):
+    monkeypatch.setattr(upscale, "RETRY_DELAYS_MIN", (15.0, 60.0))
+
+
+def _fail(key, **outcome):
+    upscale.record_failure(Path(key), "CUDA out of memory")
+    upscale.note_outcome(key, **{"requested": False, "progressed": False, **outcome})
+
+
+def test_a_failed_render_is_retried_with_longer_waits_then_left_alone(delays):
+    upscale.record_failure(Path("/v/a.mp4"), "broken pipe")  # failed before retries existed
+    assert upscale.retry_failures(now=0) == 900
+    assert "/v/a.mp4" in upscale.load_failed()
+    assert upscale.failure_notes()["/v/a.mp4"].startswith("Retries automatically ")
+    assert upscale.retry_failures(now=900) is None
+    assert upscale.load_failed() == {} and upscale.load_priority() == []
+
+    _fail("/v/a.mp4")
+    assert upscale.retry_failures(now=1000) == 1000 + 3600
+    upscale.retry_failures(now=1000 + 3600)
+    _fail("/v/a.mp4")
+    assert upscale.retry_failures(now=10**9) is None
+    assert "/v/a.mp4" in upscale.load_failed()
+    assert upscale.failure_notes()["/v/a.mp4"].startswith("Gave up after 2 retries.")
+
+
+def test_progress_restarts_the_count_and_success_forgets_the_video(delays):
+    _fail("/v/a.mp4")
+    upscale.retry_failures(now=0)
+    upscale.retry_failures(now=900)
+    _fail("/v/a.mp4", progressed=True)
+    assert upscale.retry_failures(now=1000) == 1900
+    upscale.retry_failures(now=1900)
+    upscale.note_outcome("/v/a.mp4", requested=False, progressed=True)
+    assert upscale.load_retries() == {}
+
+
+def test_a_requested_render_is_requested_again_behind_newer_requests(delays):
+    _fail("/v/a.mp4", requested=True)
+    upscale.retry_failures(now=0)
+    upscale.request_render(Path("/v/b.mp4"))
+    upscale.retry_failures(now=900)
+    assert upscale.load_priority() == ["/v/b.mp4", "/v/a.mp4"]
+
+
+def test_asking_for_a_waiting_video_starts_it_afresh(delays):
+    _fail("/v/a.mp4")
+    upscale.retry_failures(now=0)
+    upscale.request_render(Path("/v/a.mp4"))
+    upscale.retry_failures(now=1)
+    assert upscale.load_retries() == {}
+
+
+def test_retries_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(upscale, "RETRY_DELAYS_MIN", ())
+    _fail("/v/a.mp4")
+    assert upscale.retry_failures(now=10**9) is None
+    assert upscale.failure_notes() == {"/v/a.mp4": "CUDA out of memory"}
+
+
+def test_the_run_loop_retries_a_render_that_failed(tmp_path, monkeypatch):
+    root, _conn = _catalog(tmp_path)
+    monkeypatch.setattr(upscale, "RETRY_DELAYS_MIN", (0.0,))
+    for name, value in (
+        ("has_room", True), ("has_scratch_room", True), ("wait_while_playing", False),
+        ("wait_while_paused", False), ("cleanup_scratch", 0),
+    ):  # fmt: skip
+        monkeypatch.setattr(upscale, name, lambda *_a, _v=value, **_k: _v)
+    monkeypatch.setattr(upscale, "write_status", lambda *_a, **_k: None)
+    keys = []
+
+    def run_render(_priority, _root, _db, _floor, key, *_args):
+        keys.append(key)
+        if len(keys) == 1:
+            upscale.record_failure(Path(key), "broken pipe")
+        else:
+            signal.raise_signal(signal.SIGTERM)
+        return 0
+
+    monkeypatch.setattr(upscale.ecu, "run_render", run_render)
+    old_term, old_int = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        assert upscale.run(root, tmp_path / "lib.sqlite", 0) == 0
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+
+    # With no wait, the next pass releases it and it renders again at once.
+    assert keys[1] == keys[0]
+    assert upscale.load_retries() == {}

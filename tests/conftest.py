@@ -54,6 +54,7 @@ def _isolated_upscale_lists(tmp_path_factory, monkeypatch):
         if source and Path(source) == upscaler:
             monkeypatch.setattr(module, "PRIORITY_FILE", directory / "priority.json")
             monkeypatch.setattr(module, "FAILED_FILE", directory / "failed.json")
+            monkeypatch.setattr(module, "RETRY_FILE", directory / "retries.json")
             # Installed interpolation weights add background renders; tests opt in.
             monkeypatch.setattr(module, "MODEL_DIR", directory / "models")
             # Queue tests plan every title; the default of leaving 4K out is tested itself.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Failed renders are retried automatically after 15 minutes, 1 hour, 6 hours and 24 hours; the player page says when.
 - Renders in progress under folders with an apostrophe play again.
 - Renders on the overflow disk whose title was deleted or renamed are removed after a week.
 - The upscaler can overflow onto a second disk (`CLOCKWORK_UPSCALE_OVERFLOW_DIR`) once the library disk is at its free-space floor, with its own floor.

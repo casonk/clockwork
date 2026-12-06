@@ -206,7 +206,7 @@ def _ai_snapshot() -> dict:
     return {
         "status": upscale.read_status(),
         "priority": upscale.load_priority(),
-        "failed": upscale.load_failed(),
+        "failed": upscale.failure_notes(),
     }
 
 
