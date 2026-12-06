@@ -94,6 +94,19 @@ FAILED_FILE = Path(
         "CLOCKWORK_UPSCALE_FAILED", ml.BASE_DIR / "config" / "media-library-upscale-failed.json"
     )
 )
+# Failed renders waiting to be tried again, and how often each has been.
+RETRY_FILE = Path(
+    os.environ.get(
+        "CLOCKWORK_UPSCALE_RETRIES", ml.BASE_DIR / "config" / "media-library-upscale-retries.json"
+    )
+)
+# Minutes to wait before each automatic retry; after the last, a failed video waits to be
+# asked for. Empty turns automatic retries off.
+RETRY_DELAYS_MIN = tuple(
+    float(part)
+    for part in os.environ.get("CLOCKWORK_UPSCALE_RETRY_DELAYS", "15,60,360,1440").split(",")
+    if part.strip()
+)
 # Videos someone asked for from the player, rendered before the rest of the queue.
 PRIORITY_FILE = Path(
     os.environ.get(
@@ -1005,6 +1018,95 @@ def record_failure(source: Path, reason: str, path: Path | None = None) -> None:
     failed[str(source)] = reason
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(failed, indent=2))
+
+
+def load_retries(path: Path | None = None) -> dict[str, dict[str, Any]]:
+    try:
+        entries = json.loads((path or RETRY_FILE).read_text())
+        return {str(key): dict(value) for key, value in entries.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _save_retries(entries: dict[str, dict[str, Any]]) -> None:
+    RETRY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(RETRY_FILE, entries)
+
+
+def note_outcome(key: str, *, requested: bool, progressed: bool) -> None:
+    """Remember what a retry needs to know about the render of ``key`` that just ended.
+
+    A failure after saving more of the video starts the count again, and one someone
+    asked for goes back among the requests. A success forgets the video.
+    """
+    entries = load_retries()
+    if key not in load_failed():
+        if entries.pop(key, None) is not None:
+            _save_retries(entries)
+        return
+    entry = entries.get(key, {})
+    if progressed:
+        entry["attempts"] = 0
+    entry["requested"] = bool(requested or entry.get("requested"))
+    entry.pop("retry_at", None)
+    entries[key] = entry
+    _save_retries(entries)
+
+
+def retry_failures(now: float | None = None) -> float | None:
+    """Schedule failed renders to be tried again and release those that are due.
+
+    A released video leaves the failure list, so the queue picks it up in its usual
+    place. Returns when the next one is due, or None when none is waiting.
+    """
+    now = time.time() if now is None else now
+    failed, entries = load_failed(), load_retries()
+    before = json.dumps(entries, sort_keys=True)
+    # No longer failed while waiting: someone asked for it again, so start afresh.
+    for key in [k for k, entry in entries.items() if "retry_at" in entry and k not in failed]:
+        del entries[key]
+    released = []
+    for key in failed:
+        entry = entries.setdefault(key, {})
+        attempts = int(entry.get("attempts", 0))
+        if attempts >= len(RETRY_DELAYS_MIN):
+            entry.pop("retry_at", None)  # given up: it waits to be asked for
+            continue
+        due = entry.setdefault("retry_at", now + RETRY_DELAYS_MIN[attempts] * 60)
+        if due <= now:
+            entry["attempts"] = attempts + 1
+            del entry["retry_at"]
+            released.append(key)
+    if released:
+        latest = load_failed()  # the web service writes this list too
+        for key in released:
+            latest.pop(key, None)
+        _write_json(FAILED_FILE, latest)
+        wanted = [key for key in released if entries[key].get("requested")]
+        if wanted:  # behind whatever has been asked for since
+            items = load_priority()
+            _save_priority(items + [key for key in wanted if key not in items], PRIORITY_FILE)
+        for key in released:
+            print(f"retrying a failed render (attempt {entries[key]['attempts']}): {key}")
+    if json.dumps(entries, sort_keys=True) != before:
+        _save_retries(entries)
+    return min((e["retry_at"] for e in entries.values() if "retry_at" in e), default=None)
+
+
+def failure_notes(failed: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The failure list with what happens next to each, for pages."""
+    failed = load_failed() if failed is None else failed
+    entries = load_retries()
+    notes = {}
+    for key, reason in failed.items():
+        entry = entries.get(key, {})
+        if "retry_at" in entry:
+            when = time.strftime("%a %H:%M", time.localtime(entry["retry_at"]))
+            reason = f"Retries automatically {when}. {reason}"
+        elif RETRY_DELAYS_MIN and int(entry.get("attempts", 0)) >= len(RETRY_DELAYS_MIN):
+            reason = f"Gave up after {entry['attempts']} retries. {reason}"
+        notes[key] = reason
+    return notes
 
 
 # render-one exit status: the GPU itself is unusable (driver/library mismatch after an update,
@@ -2256,6 +2358,11 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
                 sweep_overflow(conn)
             except (sqlite3.Error, OSError) as exc:
                 print(f"could not sweep the overflow disk: {exc}", file=sys.stderr)
+        try:
+            next_retry = retry_failures()
+        except OSError as exc:
+            next_retry = None
+            print(f"could not schedule retries: {exc}", file=sys.stderr)
         jobs = plan_jobs(root, conn, load_failed(), load_priority())
         conn.close()
         base = {"state": "idle", "queued": len(jobs), "finished": finished}
@@ -2270,7 +2377,8 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             write_status({**base, "state": "done"})
             if once:
                 return 0
-            wait_for_request(3600, stopping.is_set)
+            until = 3600 if next_retry is None else next_retry - time.time()
+            wait_for_request(min(3600, max(10, until)), stopping.is_set)
             continue
         job = jobs[0]
         if not has_room(root, job, min_free_gb) and job.key not in load_priority():
@@ -2336,6 +2444,12 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             print(f"ECU render lease failed for {job.source}: {exc}", file=sys.stderr)
             write_status({**base, "state": "ecu-error", "next": job.title})
             return 2
+        if result == 0:
+            note_outcome(
+                job.key,
+                requested=job.key in load_priority(),
+                progressed=saved_chunks(job.output) > kept,
+            )
         # A finished read-ahead cache served no request; one made meanwhile must stay.
         if not job.head_s or job.key in load_failed():
             drop_request(job.key)

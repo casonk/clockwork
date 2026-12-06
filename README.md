@@ -579,6 +579,13 @@ them, so the player needs no setting. In k3s mode redeploy after setting it
 (`deploy/deploy.sh --mode k3s up`) so the pod mounts that folder. Renders there whose title was
 deleted or renamed are removed a week after the upscaler first notices.
 
+**Automatic retries.** A render that fails is tried again after 15 minutes, 1 hour,
+6 hours and 24 hours (`CLOCKWORK_UPSCALE_RETRY_DELAYS`, in minutes; empty turns this
+off), then waits to be asked for. The count starts again when an attempt saves more
+of the video, and a render someone asked for goes back among the requests. A retried
+render takes its usual place in the queue, so one the background queue leaves out
+(4K) still runs only when requested.
+
 The browser also posts a playback heartbeat every 15 seconds. This covers
 direct-play files, which do not have an HLS `ffmpeg` process for the ECU to
 observe. A fresh heartbeat makes the worker yield after its current saved
