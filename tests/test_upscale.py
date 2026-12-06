@@ -1119,8 +1119,74 @@ def test_a_finished_render_on_the_overflow_disk_appears_in_the_library(disks):
     assert stored.parent == overflow and stored.suffix == ".mkv"
     stored.write_bytes(b"video")
 
-    upscale.link_output(stored, whole.output)
+    upscale.link_output(stored, whole.output, whole.source)
 
     assert whole.output.is_file() and whole.output.read_bytes() == b"video"
     spec, _queued = upscale.job_from_spec(upscale.job_to_spec(whole, 1))
     assert spec.store == overflow
+
+
+DAY = 86400.0
+
+
+def _stored_render(root, overflow, job, tmp_path):
+    """A finished render and a cache of ``job``, both on the overflow disk."""
+    whole = replace(job, head_s=0, store=overflow)
+    stored = upscale.finished_path(whole)
+    stored.write_bytes(b"video")
+    upscale.link_output(stored, job.output, job.source)
+    cache_output = upscale.variant_path(root, job.source, "60fps")
+    cache = upscale.prepare_chunk_dir(cache_output, tmp_path / "work", library=True, store=overflow)
+    upscale.save_manifest(cache, {"source": str(job.source), "output": str(cache_output)})
+    return stored, cache
+
+
+def test_the_overflow_sweep_removes_renders_of_deleted_titles_after_a_grace(disks, tmp_path):
+    root, overflow, _space, _free, job = disks
+    conn = ml.connect(tmp_path / "lib.sqlite")
+    stored, cache = _stored_render(root, overflow, job, tmp_path)
+    target = cache.resolve()
+    unknown = overflow / "someone-elses.mkv"
+    unknown.write_bytes(b"x")
+    assert upscale.sweep_overflow(conn, now=0) == 0
+    assert upscale.sweep_overflow(conn, now=30 * DAY) == 0  # live ones stay
+
+    job.source.unlink()
+    conn.execute("DELETE FROM files WHERE path = ?", (str(job.source),))
+    assert upscale.sweep_overflow(conn, now=40 * DAY) == 0  # only marked
+    assert upscale.sweep_overflow(conn, now=46 * DAY) == 0
+    assert stored.exists() and target.exists()
+
+    assert upscale.sweep_overflow(conn, now=48 * DAY) == 2
+    assert not stored.exists() and not stored.with_suffix(".json").exists() and not target.exists()
+    assert not job.output.is_symlink() and not cache.is_symlink()
+    assert unknown.exists()  # nothing says what it is
+
+
+def test_a_title_that_comes_back_is_unmarked(disks, tmp_path):
+    root, overflow, _space, _free, job = disks
+    conn = ml.connect(tmp_path / "lib.sqlite")
+    stored, cache = _stored_render(root, overflow, job, tmp_path)
+    away = job.source.with_name("away")
+    job.source.rename(away)
+    conn.execute("UPDATE files SET path = ? WHERE path = ?", (str(away), str(job.source)))
+    upscale.sweep_overflow(conn, now=0)
+    away.rename(job.source)
+
+    assert upscale.sweep_overflow(conn, now=30 * DAY) == 0
+    assert "orphaned_at" not in stored.with_suffix(".json").read_text()
+    assert stored.exists() and cache.is_dir()
+
+
+def test_the_overflow_sweep_does_nothing_without_its_disk_or_catalog(disks, tmp_path):
+    root, overflow, _space, _free, job = disks
+    conn = ml.connect(tmp_path / "lib.sqlite")
+    stored, _cache = _stored_render(root, overflow, job, tmp_path)
+    job.source.unlink()
+    conn.execute("DELETE FROM files")
+    for now in (0, 30 * DAY):
+        assert upscale.sweep_overflow(conn, now=now) == 0  # an empty catalog proves nothing
+    assert stored.exists() and job.output.is_symlink()
+    overflow.rename(tmp_path / "unmounted")
+    assert upscale.sweep_overflow(conn, now=60 * DAY) == 0
+    assert job.output.is_symlink()

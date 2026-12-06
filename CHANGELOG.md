@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Renders in progress under folders with an apostrophe play again.
+- Renders on the overflow disk whose title was deleted or renamed are removed after a week.
 - The upscaler can overflow onto a second disk (`CLOCKWORK_UPSCALE_OVERFLOW_DIR`) once the library disk is at its free-space floor, with its own floor.
 - Playing a render in progress no longer fails partway in: seeking starts at the right chunk instead of reading every chunk before it.
 - Background upscaling caches only the start of each video, sized from how fast it can be rendered while watched. 4K renders are made only on request.

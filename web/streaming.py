@@ -100,6 +100,12 @@ def probe_partial(path: Path) -> MediaInfo:
     )
 
 
+def concat_entry(path: Path) -> str:
+    """A ``file`` line of an ffconcat list. A quote inside the quotes would end them."""
+    escaped = str(path).replace("'", "'\\''")
+    return f"file '{escaped}'"
+
+
 def partial_from(listing: Path, start: float, out_dir: Path) -> tuple[Path, float]:
     """A copy of ``listing`` that begins at the chunk holding ``start``, and the seek into it.
 
@@ -122,7 +128,7 @@ def partial_from(listing: Path, start: float, out_dir: Path) -> tuple[Path, floa
     trimmed.write_text(
         "ffconcat version 1.0\n"
         + "".join(
-            f"file '{listing.parent / name}'\nduration {length:.6f}\n"
+            f"{concat_entry(listing.parent / name)}\nduration {length:.6f}\n"
             for name, length in entries[first:]
         )
     )
