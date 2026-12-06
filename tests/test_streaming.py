@@ -363,6 +363,45 @@ def test_a_late_seek_into_a_render_starts_at_its_chunk(tmp_path, start, first, o
     assert seek == pytest.approx(offset)
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_ffmpeg_reads_a_trimmed_list_under_a_folder_with_an_apostrophe(tmp_path):
+    folder = tmp_path / "It's Always Sunny"
+    folder.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=10",
+         "-c:v", "mpeg4", str(folder / "000000.mkv")],
+        check=True,
+    )  # fmt: skip
+    listing = folder / "chunks.ffconcat"
+    listing.write_text("ffconcat version 1.0\nfile '000000.mkv'\nduration 1.0\n")
+
+    trimmed, _seek = streaming.partial_from(listing, 0, folder)
+
+    read = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(trimmed),
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert read.returncode == 0, read.stderr
+
+
+def test_a_quote_in_a_chunk_path_is_escaped():
+    assert streaming.concat_entry(Path("/a/It's/0.mkv")) == "file '/a/It'\\''s/0.mkv'"
+
+
 def test_a_growing_render_keeps_its_session_and_learns_the_new_length(tmp_path):
     import os
 

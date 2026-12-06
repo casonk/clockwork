@@ -576,7 +576,8 @@ rendering. `CLOCKWORK_UPSCALE_READ_AHEAD=0` goes back to whole-video renders.
 a second disk, renders that no longer fit above the library disk's floor go there,
 down to `CLOCKWORK_UPSCALE_OVERFLOW_MIN_FREE_GB` (500). The library holds links to
 them, so the player needs no setting. In k3s mode redeploy after setting it
-(`deploy/deploy.sh --mode k3s up`) so the pod mounts that folder.
+(`deploy/deploy.sh --mode k3s up`) so the pod mounts that folder. Renders there whose title was
+deleted or renamed are removed a week after the upscaler first notices.
 
 The browser also posts a playback heartbeat every 15 seconds. This covers
 direct-play files, which do not have an HLS `ffmpeg` process for the ECU to

@@ -10,22 +10,6 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
-- [ ] [bug-sweep:2026-12-05] **High — escape paths in trimmed ffconcat files used for late seeks.**
-  `web/streaming.py:103-130` writes each absolute chunk path inside single quotes without
-  escaping embedded apostrophes. A synthetic render under an `O'Brien` directory reproduced
-  the failure: `ffprobe` parsed the generated path as `OBrien` and could not open the chunk,
-  so late seeking into an in-progress render fails for affected library titles. Add a single
-  ffconcat-path escaping helper and a regression test whose parent directory contains an
-  apostrophe before relying on the trimmed-list optimization.
-
-- [ ] [bug-sweep:2026-12-05] **Medium — reconcile completed overflow renders when their
-  library titles are deleted.** `web/upscale.py:471-499` cleans only manifest-bearing chunk
-  directories, while `web/upscale.py:1362-1374` stores completed overflow outputs as sibling
-  `.mkv` files and exposes them through library symlinks. Deleting a title therefore leaves
-  its completed overflow file consuming the second disk indefinitely. Add a catalog-aware,
-  symlink-safe orphan sweep plus a test proving that an unreferenced completed render is
-  removed without touching live outputs or an unavailable overflow mount.
-
 - [ ] [manual:2026-12-05] **Cache 4K upscales again after the storage upgrade.** Background 4K renders are off:
   with read-ahead caching their caches were about 93% of each video, about 4.7 TiB for 703 titles, against about
   1.5 TiB free above the floor. Once there is room (or 4K renders much faster), set
@@ -110,6 +94,22 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [bug-sweep:2026-12-05] **High — escape paths in trimmed ffconcat files used for late seeks.**
+  `web/streaming.py:103-130` writes each absolute chunk path inside single quotes without
+  escaping embedded apostrophes. A synthetic render under an `O'Brien` directory reproduced
+  the failure: `ffprobe` parsed the generated path as `OBrien` and could not open the chunk,
+  so late seeking into an in-progress render fails for affected library titles. Add a single
+  ffconcat-path escaping helper and a regression test whose parent directory contains an
+  apostrophe before relying on the trimmed-list optimization.
+- [x] [bug-sweep:2026-12-05] **Medium — reconcile completed overflow renders when their
+  library titles are deleted.** `web/upscale.py:471-499` cleans only manifest-bearing chunk
+  directories, while `web/upscale.py:1362-1374` stores completed overflow outputs as sibling
+  `.mkv` files and exposes them through library symlinks. Deleting a title therefore leaves
+  its completed overflow file consuming the second disk indefinitely. Add a catalog-aware,
+  symlink-safe orphan sweep plus a test proving that an unreferenced completed render is
+  removed without touching live outputs or an unavailable overflow mount.
+  Fixed 2026-12-05.
 
 - [x] [manual:2026-11-30] **Keep episode links from dying when Magneto moves their source** —
   done 2026-11-30: each applied library sync removes dead links, then links or files the real

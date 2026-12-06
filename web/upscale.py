@@ -500,6 +500,70 @@ def cleanup_scratch(work_root: Path = WORK_DIR, max_age_seconds: float = 7 * 864
     return removed
 
 
+def sweep_overflow(conn, now: float | None = None, max_age_seconds: float = 7 * 86400) -> int:
+    """Delete renders on the overflow disk that nothing in the library can play any more.
+
+    Their titles were deleted or renamed, or the library link no longer points at
+    them. One is only marked at first and deleted ``max_age_seconds`` later, so a
+    move that is undone, or a catalog caught mid-update, loses nothing. Nothing is
+    touched while the overflow disk or the catalog is unavailable.
+    """
+    if OVERFLOW_DIR is None or not OVERFLOW_DIR.is_dir():
+        return 0
+    catalogued = {row[0] for row in conn.execute("SELECT path FROM files")}
+    if not catalogued:
+        return 0
+    now = time.time() if now is None else now
+    removed = 0
+    for entry in sorted(OVERFLOW_DIR.iterdir()):
+        if entry.is_symlink():
+            continue
+        if entry.name.endswith(".mkv.part"):  # a join that never finished
+            if now - entry.stat().st_mtime > max_age_seconds:
+                entry.unlink(missing_ok=True)
+                removed += 1
+            continue
+        if entry.is_dir():
+            record, kind = entry / MANIFEST, "chunks"
+        elif entry.suffix == ".mkv":
+            record, kind = entry.with_suffix(".json"), "render"
+        else:
+            continue
+        try:
+            facts = json.loads(record.read_text())
+            source, output = str(facts["source"]), Path(facts["output"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # nothing says what it is: leave it
+        pointer = chunk_dir(output) if kind == "chunks" else output
+        linked = pointer.is_symlink() and pointer.resolve() == entry.resolve()
+        if linked and (source in catalogued or Path(source).is_file()):
+            if facts.pop("orphaned_at", None) is not None:
+                _write_json(record, facts)
+            continue
+        since = facts.get("orphaned_at")
+        if since is None:
+            _write_json(record, {**facts, "orphaned_at": now})
+            continue
+        if now - since <= max_age_seconds:
+            continue
+        if linked:
+            pointer.unlink(missing_ok=True)
+        if kind == "chunks":
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
+            record.unlink(missing_ok=True)
+        print(f"removed an orphaned render of {source} from the overflow disk")
+        removed += 1
+    return removed
+
+
+def _write_json(path: Path, value: dict[str, Any]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(value, indent=1))
+    tmp.replace(path)
+
+
 def note_playback(
     path: Path | None = None, now: float | None = None, video: Path | None = None
 ) -> None:
@@ -1365,8 +1429,12 @@ def finished_path(job: Job) -> Path:
     return scratch_chunk_dir(job.output, job.store).with_suffix(".mkv")
 
 
-def link_output(stored: Path, output: Path) -> None:
-    """Make a render kept on the overflow disk appear at its library path."""
+def link_output(stored: Path, output: Path, source: Path) -> None:
+    """Make a render kept on the overflow disk appear at its library path.
+
+    A record beside it says whose it is, for ``sweep_overflow``.
+    """
+    _write_json(stored.with_suffix(".json"), {"source": str(source), "output": str(output)})
     output.parent.mkdir(parents=True, exist_ok=True)
     pointer = output.with_name(output.name + ".link")
     pointer.unlink(missing_ok=True)
@@ -1538,7 +1606,7 @@ class Renderer:
                 raise RuntimeError("ffmpeg join failed")
             partial.replace(final)
             if final != job.output:
-                link_output(final, job.output)
+                link_output(final, job.output, job.source)
             remove_chunk_dir(directory, self.work_root)
         finally:
             if decoder.poll() is None:
@@ -2167,6 +2235,7 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
         cleanup_scratch(OVERFLOW_DIR)
     # When each render last started waiting without saving anything, for ECU escalation.
     waiting_since: dict[str, float] = {}
+    swept = float("-inf")
     while not stopping.is_set():
         base = {"state": "idle", "finished": finished}
         if not wait_while_paused(stopping.is_set, base) and stopping.is_set():
@@ -2181,6 +2250,12 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
         if stopping.is_set():
             break
         conn = ml.connect(db)
+        if time.monotonic() - swept >= 3600 and (root / UPSCALED_DIR).is_dir():
+            swept = time.monotonic()
+            try:
+                sweep_overflow(conn)
+            except (sqlite3.Error, OSError) as exc:
+                print(f"could not sweep the overflow disk: {exc}", file=sys.stderr)
         jobs = plan_jobs(root, conn, load_failed(), load_priority())
         conn.close()
         base = {"state": "idle", "queued": len(jobs), "finished": finished}
