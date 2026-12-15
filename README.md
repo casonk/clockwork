@@ -532,7 +532,8 @@ once from the source, because encoding it per chunk would add up to drift.
 
 The worker is throttled so it does not run the machine hot or loud: it works
 only `CLOCKWORK_UPSCALE_DUTY` of the time (default 0.35, never above
-`CLOCKWORK_UPSCALE_MAX_DUTY`, 0.5) and rests the rest
+`CLOCKWORK_UPSCALE_MAX_DUTY`, 0.5) and rests the rest. It also rests while the GPU's
+utilization (all processes, 30 s average) is above `CLOCKWORK_UPSCALE_MAX_GPU_UTIL` (50)
 between chunks, with the encoder closed so the GPU drops from ~120 W (P2, held
 by an open NVENC session) to ~20 W (P8) within about 30 seconds,
 pauses when the GPU reaches `CLOCKWORK_UPSCALE_MAX_GPU_C` (72) or the CPU

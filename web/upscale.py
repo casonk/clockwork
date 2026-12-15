@@ -1416,6 +1416,11 @@ MAX_CPU_C = float(os.environ.get("CLOCKWORK_UPSCALE_MAX_CPU_C", "78"))
 # Resume only once both have cooled this far below their limit. Idle here is
 # about 60 C GPU / 65 C CPU, so a wider margin would rarely let it resume.
 COOL_MARGIN_C = 6.0
+# The renderer rests whenever the GPU's average utilization (every process on it, over the
+# last UTIL_WINDOW_SECONDS) is above this percentage. 100 turns the limit off.
+MAX_GPU_UTIL = float(os.environ.get("CLOCKWORK_UPSCALE_MAX_GPU_UTIL", "50"))
+UTIL_WINDOW_SECONDS = 30.0
+UTIL_MAX_WAIT_SECONDS = 120.0  # longest one batch waits for the average to fall
 THREADS = int(os.environ.get("CLOCKWORK_UPSCALE_THREADS", "2"))
 
 
@@ -1462,6 +1467,62 @@ def steady_cpu_temperature(
     return readings[len(readings) // 2]
 
 
+class GpuUtilization:
+    """Rolling average of the GPU's utilization from one streaming ``nvidia-smi``."""
+
+    def __init__(
+        self,
+        window: float = UTIL_WINDOW_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+        command: tuple[str, ...] = (
+            "nvidia-smi",
+            "--query-gpu=utilization.gpu",
+            "--format=csv,noheader,nounits",
+            "-lms",
+            "1000",
+        ),
+    ) -> None:
+        self.window, self.clock, self.command = window, clock, command
+        self.samples: list[tuple[float, float]] = []
+        self.lock = threading.Lock()
+        self.process: subprocess.Popen | None = None
+
+    def add(self, value: float) -> None:
+        now = self.clock()
+        with self.lock:
+            self.samples.append((now, value))
+            self.samples = [(t, v) for t, v in self.samples if now - t <= self.window]
+
+    def _read(self, stream) -> None:
+        for line in stream:
+            with contextlib.suppress(ValueError):
+                self.add(max(float(x) for x in line.split()))
+
+    def start(self) -> None:
+        if self.process is not None:
+            return
+        try:
+            self.process = subprocess.Popen(
+                self.command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+            )
+        except OSError:
+            return
+        threading.Thread(target=self._read, args=(self.process.stdout,), daemon=True).start()
+
+    def average(self) -> float | None:
+        """Mean utilization over the window; None until a few samples are in."""
+        self.start()
+        now = self.clock()
+        with self.lock:
+            values = [v for t, v in self.samples if now - t <= self.window]
+        return sum(values) / len(values) if len(values) >= 3 else None
+
+    def stop(self) -> None:
+        if self.process is not None:
+            self.process.terminate()
+            self.process = None
+
+
 class Throttle:
     """Keeps the renderer cool and quiet: a duty cycle plus a temperature guard.
 
@@ -1482,7 +1543,10 @@ class Throttle:
         clock: Callable[[], float] = time.monotonic,
         check_every: float = 10.0,
         stopped: Callable[[], bool] = lambda: False,
+        util: Callable[[], float | None] | None = None,
+        max_util: float = MAX_GPU_UTIL,
     ) -> None:
+        self.util, self.max_util = util, max_util
         self.duty = duty
         self.max_gpu, self.max_cpu = max_gpu, max_cpu
         self.gpu, self.cpu = gpu, cpu
@@ -1513,7 +1577,20 @@ class Throttle:
         """Rest so work takes only ``duty`` of wall time, then check temperatures."""
         if self.duty < 1:
             self.sleep(worked_seconds * (1 - self.duty) / self.duty)
+        self.hold_util()
         self.guard()
+
+    def hold_util(self) -> float:
+        """Rest while the GPU's average utilization is above the limit; returns seconds spent."""
+        if self.util is None or self.max_util >= 100:
+            return 0.0
+        began = self.clock()
+        while not self.stopped() and self.clock() - began < UTIL_MAX_WAIT_SECONDS:
+            average = self.util()
+            if average is None or average <= self.max_util:
+                break
+            self.sleep(2)
+        return self.clock() - began
 
     def guard(self) -> float:
         """Pause while too hot (checked every few seconds); returns seconds spent cooling."""
@@ -1571,7 +1648,12 @@ class Renderer:
         self.stop_event = threading.Event()
         self.yield_requested: Callable[[Job], bool] = lambda _job: False
         # Rests and cooling pauses end at once when the service is stopped.
-        self.throttle = Throttle(sleep=self.stop_event.wait, stopped=self.stop_event.is_set)
+        self.gpu_util = GpuUtilization()
+        self.throttle = Throttle(
+            sleep=self.stop_event.wait,
+            stopped=self.stop_event.is_set,
+            util=self.gpu_util.average,
+        )
         torch.set_num_threads(THREADS)
 
     def model(self, name: str):

@@ -344,6 +344,52 @@ class FakeClock:
         return self.now
 
 
+def test_throttle_rests_while_the_gpu_average_is_above_the_limit():
+    fake = FakeClock()
+    averages = iter([80.0, 65.0, 51.0, 49.0])
+    throttle = upscale.Throttle(
+        0.5,
+        gpu=lambda: 50.0,
+        cpu=lambda: 50.0,
+        sleep=fake.sleep,
+        clock=fake.clock,
+        util=lambda: next(averages),
+        max_util=50,
+    )
+
+    throttle.after_batch(1.0)
+
+    assert fake.slept == [1.0, 2, 2, 2]  # duty rest, then waits until 49 <= 50
+
+
+def test_throttle_wait_for_utilization_is_bounded_and_ignores_missing_readings():
+    fake = FakeClock()
+    throttle = upscale.Throttle(
+        1.0,
+        gpu=lambda: 50.0,
+        cpu=lambda: 50.0,
+        sleep=fake.sleep,
+        clock=fake.clock,
+        util=lambda: 99.0,
+        max_util=50,
+    )
+    assert throttle.hold_util() == upscale.UTIL_MAX_WAIT_SECONDS
+    blind = upscale.Throttle(1.0, sleep=fake.sleep, clock=fake.clock, util=lambda: None)
+    assert blind.hold_util() == 0.0
+
+
+def test_gpu_utilization_averages_the_window():
+    now = [0.0]
+    util = upscale.GpuUtilization(window=10, clock=lambda: now[0], command=("true",))
+    util.process = object()  # no streaming in the test
+    assert util.average() is None
+    for t, v in [(0, 100), (3, 40), (6, 30), (12, 20)]:
+        now[0] = t
+        util.add(v)
+    now[0] = 12
+    assert util.average() == (40 + 30 + 20) / 3  # the t=0 sample fell out of the window
+
+
 def test_throttle_never_works_more_than_the_duty_ceiling():
     throttle = upscale.Throttle(duty=1.0)
     assert throttle.duty == upscale.MAX_DUTY == 0.5
