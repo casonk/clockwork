@@ -407,7 +407,7 @@ READ_AHEAD_MARGIN = float(os.environ.get("CLOCKWORK_UPSCALE_READ_AHEAD_MARGIN", 
 BACKGROUND_4K = os.environ.get("CLOCKWORK_UPSCALE_BACKGROUND_4K", "0") == "1"
 MIN_HEAD_SECONDS = float(os.environ.get("CLOCKWORK_UPSCALE_MIN_HEAD_SECONDS", "120"))
 # The duty cycle of a render someone is watching; the temperature limits still apply.
-WATCH_DUTY = float(os.environ.get("CLOCKWORK_UPSCALE_WATCH_DUTY", "1.0"))
+WATCH_DUTY = float(os.environ.get("CLOCKWORK_UPSCALE_WATCH_DUTY", "0.5"))
 # Share of its working speed a watched render keeps, with cooling pauses and the stream.
 WATCH_EFFICIENCY = float(os.environ.get("CLOCKWORK_UPSCALE_WATCH_EFFICIENCY", "0.7"))
 # Seconds of video rendered per second of work, until renders of a kind have been timed.
@@ -1408,6 +1408,9 @@ def run_join(
 
 
 DUTY = float(os.environ.get("CLOCKWORK_UPSCALE_DUTY", "0.35"))
+# The renderer never works more than this share of wall time, whatever duty is asked
+# for (a watched render, a selftest), so the GPU averages at most this busy.
+MAX_DUTY = min(max(float(os.environ.get("CLOCKWORK_UPSCALE_MAX_DUTY", "0.5")), 0.05), 1.0)
 MAX_GPU_C = float(os.environ.get("CLOCKWORK_UPSCALE_MAX_GPU_C", "72"))
 MAX_CPU_C = float(os.environ.get("CLOCKWORK_UPSCALE_MAX_CPU_C", "78"))
 # Resume only once both have cooled this far below their limit. Idle here is
@@ -1480,7 +1483,7 @@ class Throttle:
         check_every: float = 10.0,
         stopped: Callable[[], bool] = lambda: False,
     ) -> None:
-        self.duty = min(max(duty, 0.05), 1.0)
+        self.duty = duty
         self.max_gpu, self.max_cpu = max_gpu, max_cpu
         self.gpu, self.cpu = gpu, cpu
         self.sleep, self.clock = sleep, clock
@@ -1490,6 +1493,14 @@ class Throttle:
         self.cooling = False
         self.temps: dict[str, float | None] = {}
         self.on_cooling: Callable[[dict[str, float | None]], None] = lambda _temps: None
+
+    @property
+    def duty(self) -> float:
+        return self._duty
+
+    @duty.setter
+    def duty(self, value: float) -> None:
+        self._duty = min(max(value, 0.05), MAX_DUTY)
 
     def _hot(self, margin: float) -> bool:
         gpu, cpu = self.gpu(), self.cpu()

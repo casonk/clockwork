@@ -531,7 +531,8 @@ final atomic rename stay on the HDD beside the destination. Audio is encoded
 once from the source, because encoding it per chunk would add up to drift.
 
 The worker is throttled so it does not run the machine hot or loud: it works
-only `CLOCKWORK_UPSCALE_DUTY` of the time (default 0.35) and rests the rest
+only `CLOCKWORK_UPSCALE_DUTY` of the time (default 0.35, never above
+`CLOCKWORK_UPSCALE_MAX_DUTY`, 0.5) and rests the rest
 between chunks, with the encoder closed so the GPU drops from ~120 W (P2, held
 by an open NVENC session) to ~20 W (P8) within about 30 seconds,
 pauses when the GPU reaches `CLOCKWORK_UPSCALE_MAX_GPU_C` (72) or the CPU
@@ -567,7 +568,7 @@ under two minutes. 4K renders are made only on request: their caches would be ne
 whole videos (`CLOCKWORK_UPSCALE_BACKGROUND_4K=1` caches them too, after all others).
 Titles bound for 4K still cache 60 fps from the original.
 Picking a half-made version in the player asks for the rest: that render runs at
-`CLOCKWORK_UPSCALE_WATCH_DUTY` (1.0, temperature limits still apply) beside the
+`CLOCKWORK_UPSCALE_WATCH_DUTY` (0.5, temperature limits still apply) beside the
 stream (`ecu run --coexist clockwork-stream`), and where it has not caught up the
 original plays, scaled to the same size. Playing anything else still pauses
 rendering. `CLOCKWORK_UPSCALE_READ_AHEAD=0` goes back to whole-video renders.

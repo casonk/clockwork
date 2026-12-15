@@ -344,6 +344,15 @@ class FakeClock:
         return self.now
 
 
+def test_throttle_never_works_more_than_the_duty_ceiling():
+    throttle = upscale.Throttle(duty=1.0)
+    assert throttle.duty == upscale.MAX_DUTY == 0.5
+    throttle.duty = 0.2
+    assert throttle.duty == 0.2
+    throttle.duty = 1.0
+    assert throttle.duty == 0.5
+
+
 def test_throttle_rests_to_keep_the_duty_cycle():
     fake = FakeClock()
     throttle = upscale.Throttle(
@@ -360,14 +369,14 @@ def test_throttle_pauses_when_hot_until_both_cool_below_the_margin():
     gpu = iter([73.0, 70.0, 66.0, 65.0])
     events = []
     throttle = upscale.Throttle(
-        1.0, 72, 78, gpu=lambda: next(gpu), cpu=lambda: 60.0, sleep=fake.sleep, clock=fake.clock
+        0.5, 72, 78, gpu=lambda: next(gpu), cpu=lambda: 60.0, sleep=fake.sleep, clock=fake.clock
     )
     throttle.on_cooling = events.append
 
     throttle.after_batch(0.1)
 
     # 73 trips it; 70 and 66 are not yet 6 C below 72; 65 resumes.
-    assert fake.slept == [30, 30]
+    assert fake.slept == [0.1, 30, 30]  # 0.1 s of rest for 0.1 s of work, then two cooling waits
     assert [e["gpu_c"] for e in events] == [70.0, 66.0]
     assert not throttle.cooling
 
