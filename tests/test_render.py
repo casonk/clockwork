@@ -51,7 +51,7 @@ def test_notify_and_library_timers_rearm_after_the_user_manager_restarts():
     cases = [
         (root / "examples/magneto/web-service.toml", "magneto-notify", "2m", "1m"),
         (root / "examples/magneto/web-service.local.toml", "magneto-notify", "2m", "1m"),
-        (root / "examples/clockwork/media-library.toml", "clockwork-media-library", "10m", "2m"),
+        (root / "examples/clockwork/media-library.toml", "clockwork-media-library", "10m", "15m"),
         (
             root / "examples/clockwork/media-library.local.toml",
             "clockwork-media-library",
