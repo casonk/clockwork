@@ -52,6 +52,8 @@ FORWARDED = tuple(
     f"CLOCKWORK_UPSCALE_{name}"
     for name in (
         "DUTY",
+        "MAX_DUTY",
+        "MAX_GPU_UTIL",
         "MAX_GPU_C",
         "MAX_CPU_C",
         "THREADS",
