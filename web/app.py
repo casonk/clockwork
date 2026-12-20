@@ -28,6 +28,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -5469,11 +5470,54 @@ def _joined_title_query_variants(query: str, title: str) -> tuple[str, ...]:
     return tuple(variants)
 
 
+def _omitted_title_query_variants(query: str, title: str) -> tuple[str, ...]:
+    """Retry a long title with one likely-misspelled word omitted.
+
+    The torrent index treats every word as required, so one typo can hide an
+    otherwise exact result.  Only titles with at least four words qualify and
+    only substantial words are omitted.  Longest words are tried first because
+    they carry the most spelling risk while the remaining words keep the query
+    specific.
+    """
+    if not title or query[: len(title)].casefold() != title.casefold():
+        return ()
+    suffix = query[len(title) :]
+    if suffix and not suffix[0].isspace():
+        return ()
+    words = title.split()
+    if len(words) < 4:
+        return ()
+    indices = sorted(range(len(words)), key=lambda index: (-len(words[index]), index))
+    return tuple(
+        " ".join(words[:index] + words[index + 1 :]) + suffix
+        for index in indices
+        if len(words[index]) >= 4
+    )
+
+
+def _similar_torrent_titles(results: list[dict], title: str) -> list[dict]:
+    """Keep omission-fallback results that remain close to the full title."""
+    wanted = _normalize_media_title(title)
+    if not wanted:
+        return []
+    matches = []
+    for result in results:
+        parsed = media_library.parse_release_name(str(result.get("name") or ""))
+        candidate = _normalize_media_title(parsed.title)
+        if SequenceMatcher(None, wanted, candidate).ratio() >= 0.74:
+            matches.append(result)
+    return matches
+
+
 def _search_torrents_csv_with_title_retry(query: str, title: str) -> list[dict]:
-    """Search once as entered, then retry harmless word-boundary variants."""
+    """Search as entered, then retry conservative title typo variants."""
     results = _search_torrents_csv(query)
     if results:
         return results
+    for variant in _omitted_title_query_variants(query, title):
+        results = _similar_torrent_titles(_search_torrents_csv(variant), title)
+        if results:
+            return results
     for variant in _joined_title_query_variants(query, title):
         results = _search_torrents_csv(variant)
         if results:

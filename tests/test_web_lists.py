@@ -1868,6 +1868,42 @@ def test_torrent_search_retries_a_joined_title_when_original_has_no_results(
     assert response.get_json()["results"][0]["seeders"] == 50
 
 
+def test_torrent_search_recovers_one_misspelled_title_word(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(web_app, "WATCH_DIR", tmp_path)
+    monkeypatch.setattr(web_app, "_EXTRA_WATCH_DIRS", [])
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        if query != "fast times at high 1982":
+            return []
+        return [
+            {
+                "name": "Fast Times at Ridgemont High (1982) 1080p BluRay",
+                "magnet": "magnet:?xt=urn:btih:" + "A" * 40,
+                "seeders": 78,
+            },
+            {
+                "name": "Various Artists High Times (1982) Soundtrack",
+                "magnet": "magnet:?xt=urn:btih:" + "B" * 40,
+                "seeders": 2,
+            },
+        ]
+
+    monkeypatch.setattr(web_app, "_search_torrents_csv", fake_search)
+
+    response = client.get(
+        "/api/torrent-search?q=fast%20times%20at%20Richmond%20high%201982"
+        "&cat=Movies&title=fast%20times%20at%20Richmond%20high&year=1982"
+    )
+
+    assert response.status_code == 200
+    assert calls == ["fast times at Richmond high 1982", "fast times at high 1982"]
+    assert [result["name"] for result in response.get_json()["results"]] == [
+        "Fast Times at Ridgemont High (1982) 1080p BluRay"
+    ]
+
+
 def test_torrent_add_remembers_the_selected_release_title(
     client, list_files, tmp_path, monkeypatch
 ):

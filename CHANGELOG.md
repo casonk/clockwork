@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Removing a Watch, Read, or Listen item while its download search is expanded now removes the attached results panel
+  too, instead of leaving results behind without their collapse control.
+- Torrent search now recovers a long movie or show title with one misspelled word by trying a narrowly relaxed query
+  and retaining only results whose parsed title remains strongly similar to the full title.
 - Search results link to their source: mail opens its Gmail conversation, a scan opens in File Browser (https links only).
 - Add a **Search** page (`/search`) with a tab of its own in the top bar, between Media and Services, and a card on Home: one query over indexed mail and OCR'd receipts, letters and documents by meaning, with a mail/scans filter, a hide-mail-that-left-the-mailbox switch and the stored text under each hit. Clockwork keeps no mail, scans or vectors: each query runs the read-only `intake search --json` command named by `CLOCKWORK_INTAKE_COMMAND` or `[paths] intake_command` in `config/integrations.local.toml` (a one-time setup; the page says when it is missing). The query is one argument after `--`, input is validated, queries run one at a time, and only the fields the page shows are passed on.
 
