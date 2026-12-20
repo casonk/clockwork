@@ -116,3 +116,71 @@ def test_an_unset_command_says_so(monkeypatch) -> None:
     monkeypatch.setattr(semantic_search.shutil, "which", lambda name: None)
     reply = web_app.app.test_client().get("/api/search?q=milk")
     assert reply.status_code == 503 and "not set up" in reply.get_json()["error"]
+
+
+ITEM = {
+    "source": "mail",
+    "id": "123",
+    "title": "Tuition reminder",
+    "meta": [["From", "Ann <a@x.com>"], ["bad"], ["Date", "2026-02-01"]],
+    "text": "the full body",
+    "text_origin": "mailbox",
+    "translation": "",
+    "url": "javascript:alert(1)",
+    "notes": ["a note"],
+    "secret": "must not pass",
+}
+
+
+def test_a_record_opens_through_intake_show_with_only_the_viewer_fields(
+    client, monkeypatch
+) -> None:
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen["argv"] = argv
+        return completed(json.dumps(ITEM))
+
+    monkeypatch.setattr(semantic_search.subprocess, "run", fake_run)
+    reply = client.get("/api/search/item?source=mail&id=123")
+    body = reply.get_json()
+    assert reply.status_code == 200 and seen["argv"][1:] == ["show", "--json", "mail", "123"]
+    assert body["meta"] == [["From", "Ann <a@x.com>"], ["Date", "2026-02-01"]]
+    assert body["url"] == "" and "secret" not in body and body["text"] == "the full body"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "source=mail&id=abc",
+        "source=mail&id=1;rm",
+        "source=mail&id=",
+        "source=sql&id=1",
+        "source=mail",
+        "source=--help&id=1",
+        "source=mail&id=" + "9" * 31,
+    ],
+)
+def test_a_record_that_is_not_an_id_is_refused_before_anything_runs(
+    client, monkeypatch, query
+) -> None:
+    monkeypatch.setattr(
+        semantic_search.subprocess, "run", lambda *a, **k: pytest.fail("must not run")
+    )
+    assert client.get("/api/search/item?" + query).status_code == 400
+
+
+def test_item_failures_become_a_plain_message(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        semantic_search.subprocess,
+        "run",
+        lambda *a, **k: completed(returncode=1, stderr="That message is not in the mail index"),
+    )
+    reply = client.get("/api/search/item?source=mail&id=5")
+    assert reply.status_code == 502 and "not in the mail index" in reply.get_json()["error"]
+
+
+def test_the_viewer_page_and_the_sort_control_render(client) -> None:
+    assert b"Back to results" in client.get("/search/item?source=mail&id=1").data
+    page = client.get("/search").data
+    assert b'id="sort"' in page and b"Newest first" in page and b"Oldest first" in page

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1, user-scalable=yes">
+  <title>Search result — Clockwork</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: var(--font-size); min-height: 100vh; }
+    main { max-width: 860px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+    h1 { font-size: 18px; overflow-wrap: anywhere; }
+    h2 { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
+    a { color: var(--accent); }
+    .back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; text-decoration: none; }
+    dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
+    dt { color: var(--muted); }
+    dd { overflow-wrap: anywhere; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+    .muted { color: var(--muted); }
+    .notice { border-color: var(--yellow); background: var(--yellow-dim); font-size: 14px; }
+    .error { border-color: var(--red); color: var(--red); }
+    .links { display: flex; flex-wrap: wrap; gap: 16px; }
+    .links a { min-height: 44px; display: inline-flex; align-items: center; font-weight: 700; text-decoration: none; }
+    [hidden] { display: none !important; }
+  </style>
+  {% include "_theme_head.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='site-nav.css') }}">
+</head>
+<body>
+{% include "_site_nav.html" %}
+<main>
+  <a class="back" id="back" href="/search">← Back to results</a>
+  <h1 id="title">Loading…</h1>
+  <section id="notes" class="card notice" hidden role="status"></section>
+  <section id="status" class="card" hidden role="status"></section>
+  <section id="meta-card" class="card" hidden><dl id="meta"></dl></section>
+  <section id="text-card" class="card" hidden><h2 id="text-head">Text</h2><pre id="text"></pre></section>
+  <section id="trans-card" class="card" hidden><h2>Translation</h2><pre id="trans"></pre></section>
+  <section id="links-card" class="card links" hidden></section>
+</main>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const q = (params.get('q') || '').slice(0, 300);
+  if (q) $('back').href = '/search?' + new URLSearchParams({ q });
+  $('back').addEventListener('click', (e) => {
+    // Going back keeps the sort order and results the page already had.
+    if (q && document.referrer.startsWith(location.origin + '/search') && history.length > 1) {
+      e.preventDefault();
+      history.back();
+    }
+  });
+  const ORIGIN = { mailbox: 'Full message, read from the mailbox', excerpt: 'Saved excerpt', ocr: 'Text read from the scan' };
+
+  function fail(text) {
+    $('title').textContent = 'Could not open this result';
+    $('status').textContent = text;
+    $('status').className = 'card error';
+    $('status').hidden = false;
+  }
+
+  async function load() {
+    const source = params.get('source') || '';
+    const id = params.get('id') || '';
+    $('status').textContent = 'Opening… a mail is read from the mailbox, which can take a few seconds.';
+    $('status').hidden = false;
+    let data;
+    try {
+      const reply = await fetch('/api/search/item?' + new URLSearchParams({ source, id }), { headers: { Accept: 'application/json' } });
+      data = await reply.json().catch(() => ({}));
+      if (!reply.ok) { fail(data.error || 'The record could not be read.'); return; }
+    } catch (err) { fail('The record could not be reached.'); return; }
+    $('status').hidden = true;
+    $('title').textContent = data.title || '(untitled)';
+    document.title = (data.title || 'Search result') + ' — Clockwork';
+    if (data.notes.length) { $('notes').textContent = data.notes.join(' '); $('notes').hidden = false; }
+    const dl = $('meta');
+    data.meta.forEach(([k, v]) => {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = v;
+      dl.append(dt, dd);
+    });
+    $('meta-card').hidden = !data.meta.length;
+    $('text-head').textContent = ORIGIN[data.text_origin] || 'Text';
+    $('text').textContent = data.text || '(nothing saved)';
+    $('text-card').hidden = false;
+    if (data.translation) { $('trans').textContent = data.translation; $('trans-card').hidden = false; }
+    if (typeof data.url === 'string' && data.url.startsWith('https://')) {
+      const a = document.createElement('a');
+      a.href = data.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.textContent = data.source === 'mail' ? 'Open in Gmail ↗' : 'Open the scan ↗';
+      $('links-card').append(a);
+      $('links-card').hidden = false;
+    }
+  }
+  load();
+})();
+</script>
+</body>
+</html>
