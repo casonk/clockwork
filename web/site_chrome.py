@@ -52,13 +52,13 @@ SERVICES_MENU = (
     ("Clockwork", "⏰", "/"),
     ("Schedule", "🗓️", "/schedule"),
     ("Grandmaster Clock", "🎛️", "/grandmaster"),
-    ("Search", "🔎", "/search"),
     ("Themes", "🎨", "/themes"),
     ("Machine load", "🖥️", "/ecu"),
     ("All services", "", "/home"),
 )
 
 
+SEARCH_PATH = "/search"
 # Pages whose sub-pages also count as "here" in the top bar (/library/play/...).
 PREFIX_PAGES = frozenset({"/groceries", "/shopping", "/library"})
 # The fixed top-bar items: id -> (label, icon). Their ids are what a label overrides.
@@ -66,6 +66,7 @@ FIXED_ITEMS = {
     "nav:home": ("Home", "🏠"),
     "nav:lists": ("Lists", "✅"),
     "nav:media": ("Media", "🎬"),
+    "nav:search": ("Search", "🔎"),
     "nav:services": ("Services", "🧰"),
 }
 
@@ -106,6 +107,8 @@ def site_menus(labels: dict[str, dict[str, str]] | None = None) -> dict[str, dic
         "home": fixed("nav:home"),
         "lists": {**fixed("nav:lists"), "entries": entries_for(LISTS_MENU, labels)},
         "media": {**fixed("nav:media"), "entries": entries_for(MEDIA_MENU, labels)},
+        # A tab of its own that links straight to the page instead of opening a menu.
+        "search": {**fixed("nav:search"), "path": SEARCH_PATH},
         "services": {
             **fixed("nav:services"),
             "mobile": "Sites",
@@ -158,6 +161,11 @@ def build_nav(
                 "label": menus["media"]["label"],
                 "icon": menus["media"]["icon"],
                 "menu": entries("media"),
+            },
+            {
+                "label": menus["search"]["label"],
+                "icon": menus["search"]["icon"],
+                "url": own(menus["search"]["path"]),
             },
             {
                 "label": menus["services"]["label"],
