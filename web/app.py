@@ -68,6 +68,7 @@ try:
         providers,
         read_sources,
         release_sources,
+        semantic_search,
         site_chrome,
         spotify_api,
         system_units,
@@ -103,6 +104,7 @@ except ModuleNotFoundError:
     import providers
     import read_sources
     import release_sources
+    import semantic_search
     import site_chrome
     import spotify_api
     import system_units
@@ -360,6 +362,7 @@ app.register_blueprint(library_pages)
 app.register_blueprint(personal_library)
 app.register_blueprint(tradility_orders.bp)
 app.register_blueprint(finances.bp)
+app.register_blueprint(semantic_search.bp)
 app.config["TRADILITY_HOLDINGS_FILE_FN"] = lambda: HOLDINGS_AGGREGATE_FILE
 
 
@@ -10573,6 +10576,16 @@ def _load_portal_groups(apply_labels: bool = True) -> list[tuple[str, list[dict]
             "hostname": "",
             "access_mode": "shared-mtls",
             "icon": "💰",
+        }
+    )
+    groups["Clockwork"].append(
+        {
+            "name": "clockwork-search",
+            "display": "Search",
+            "url": "/search",
+            "hostname": "",
+            "access_mode": "shared-mtls",
+            "icon": "🔎",
         }
     )
     groups["Clockwork"].append(

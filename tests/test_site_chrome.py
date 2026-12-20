@@ -52,7 +52,9 @@ def test_build_nav_makes_absolute_links_and_flags_services():
     nav = site_chrome.build_nav("https://clock.example", groups)
 
     assert nav["home"]["url"] == "https://clock.example/home"
-    assert [i["label"] for i in nav["items"]] == ["Lists", "Media", "Services"]
+    assert [i["label"] for i in nav["items"]] == ["Lists", "Media", "Search", "Services"]
+    tab = next(i for i in nav["items"] if i["label"] == "Search")
+    assert tab["url"].endswith("/search") and "menu" not in tab  # a direct link, not a menu
     lists = next(i for i in nav["items"] if i["label"] == "Lists")
     assert lists["menu"][0]["url"] == "https://clock.example/groceries"
     menu = next(i for i in nav["items"] if i["label"] == "Services")["menu"]
@@ -86,7 +88,7 @@ def test_api_site_nav_serves_the_document():
 
     assert response.status_code == 200
     assert body["home"]["url"].endswith("/home")
-    assert [i["label"] for i in body["items"]] == ["Lists", "Media", "Services"]
+    assert [i["label"] for i in body["items"]] == ["Lists", "Media", "Search", "Services"]
 
 
 def test_vendored_chrome_script_matches_traction_control():
@@ -130,3 +132,13 @@ def test_every_list_and_media_page_in_the_nav_has_a_home_card():
     urls = {card["url"] for card in groups["Clockwork"]}
     for _, _, path in (*site_chrome.LISTS_MENU, *site_chrome.MEDIA_MENU):
         assert path in urls, f"{path} is in the top bar but has no Home card"
+
+
+def test_the_search_tab_is_in_the_server_rendered_bar_and_marks_its_page():
+    from web import app as web_app
+
+    client = web_app.app.test_client()
+    here = client.get("/search").get_data(as_text=True)
+    assert 'class="cw-site-nav__direct" href="/search" aria-current="page"' in here
+    elsewhere = client.get("/home").get_data(as_text=True)
+    assert 'class="cw-site-nav__direct" href="/search" >' in elsewhere

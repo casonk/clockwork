@@ -10,6 +10,7 @@
       </div>
     </details>
     {% endfor %}
+    <a class="cw-site-nav__direct" href="{{ menus.search.path }}" {% if request.path == menus.search.path %}aria-current="page"{% endif %}>{{ menus.search.icon }} <span>{{ menus.search.label }}</span></a>
     {% set menu = menus.services %}
     <details class="cw-site-nav__group cw-site-nav__group--services">
       <summary>{{ menu.icon }} <span class="cw-site-nav__desktop-label">{{ menu.label }}</span><span class="cw-site-nav__mobile-label">{{ menu.mobile }}</span></summary>

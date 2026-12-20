@@ -29,6 +29,7 @@ job.
 - `web/placeholders.py`: placeholder Home cards (`config/placeholders.json`, gitignored). The Themes
   page registers one and adds a To Code item. They are portal content, not theme-layer labels, and
   they stay out of the published services menu until the page exists.
+- `web/semantic_search.py`: the `/search` page and `/api/search`; runs the read-only `intake search --json` command (`CLOCKWORK_INTAKE_COMMAND` or `[paths] intake_command`), keeps no data of its own
 - `web/site_chrome.py`: builds and publishes `nav.json` and `chrome.js` for the shared top
   bar other services load from `/_portfolio/` (menus mirror `_site_nav.html`; a test checks
   the two agree)
