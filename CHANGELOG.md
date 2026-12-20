@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a **Search** page (`/search`, Services menu and the home list): one query over indexed mail and OCR'd receipts, letters and documents by meaning, with a mail/scans filter, a hide-mail-that-left-the-mailbox switch and the stored text under each hit. Clockwork keeps no mail, scans or vectors: each query runs the read-only `intake search --json` command named by `CLOCKWORK_INTAKE_COMMAND` or `[paths] intake_command` in `config/integrations.local.toml` (a one-time setup; the page says when it is missing). The query is one argument after `--`, input is validated, queries run one at a time, and only the fields the page shows are passed on.
+
 - Failed renders are retried automatically after 15 minutes, 1 hour, 6 hours and 24 hours; the player page says when.
 - Renders in progress under folders with an apostrophe play again.
 - Renders on the overflow disk whose title was deleted or renamed are removed after a week.

@@ -52,6 +52,7 @@ SERVICES_MENU = (
     ("Clockwork", "⏰", "/"),
     ("Schedule", "🗓️", "/schedule"),
     ("Grandmaster Clock", "🎛️", "/grandmaster"),
+    ("Search", "🔎", "/search"),
     ("Themes", "🎨", "/themes"),
     ("Machine load", "🖥️", "/ecu"),
     ("All services", "", "/home"),

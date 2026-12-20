@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1, user-scalable=yes">
+  <title>Search — Clockwork</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: var(--font-size); min-height: 100vh; }
+    main { max-width: 860px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+    h1 { font-size: 18px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
+    form { display: grid; gap: 10px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input[type=search] { flex: 1 1 260px; min-height: 44px; padding: 0 12px; font: inherit; color: var(--text);
+                         background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; }
+    button { min-height: 44px; padding: 0 18px; font: inherit; font-weight: 700; cursor: pointer; color: var(--accent);
+             background: var(--accent-dim); border: 1px solid var(--border); border-radius: 8px; }
+    button:disabled { opacity: .6; cursor: progress; }
+    label.opt { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 14px; cursor: pointer; }
+    label.opt input { width: 18px; height: 18px; accent-color: var(--accent); }
+    select { min-height: 44px; font: inherit; color: var(--text); background: var(--surface2);
+             border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; }
+    .muted { color: var(--muted); }
+    .error { border-color: var(--red); color: var(--red); }
+    .notice { border-color: var(--yellow); background: var(--yellow-dim); font-size: 14px; }
+    ol { list-style: none; display: grid; gap: 10px; }
+    .hit { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .hit-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .badge { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); white-space: nowrap; }
+    .badge.gone { color: var(--yellow); background: var(--yellow-dim); border-color: transparent; }
+    .score { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-left: auto; }
+    .label { font-weight: 600; overflow-wrap: anywhere; margin-top: 4px; }
+    .where { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+    .excerpt { font-size: 13px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+  </style>
+  {% include "_theme_head.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='site-nav.css') }}">
+</head>
+<body>
+{% include "_site_nav.html" %}
+<main>
+  <h1>Search</h1>
+  <p class="muted">Find mail and scanned receipts, letters and documents by meaning, not by exact words. Runs on this machine only.</p>
+  <section class="card">
+    <form id="form" role="search">
+      <div class="row">
+        <input id="q" type="search" name="q" maxlength="300" placeholder="e.g. unpaid tuition balance" aria-label="Search" autocomplete="off" autofocus required>
+        <button id="go" type="submit">Search</button>
+      </div>
+      <div class="row">
+        <label class="opt"><input type="checkbox" id="src-mail" checked> Mail</label>
+        <label class="opt"><input type="checkbox" id="src-ocr" checked> Scans</label>
+        <label class="opt"><input type="checkbox" id="live"> Skip mail no longer in the mailbox</label>
+        <label class="opt">Show
+          <select id="limit" aria-label="Number of results">
+            <option>10</option><option>20</option><option>50</option>
+          </select>
+        </label>
+      </div>
+    </form>
+  </section>
+  <section id="status" class="card" hidden role="status"></section>
+  <ol id="results"></ol>
+</main>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const KIND = { mail: 'Mail', receipts: 'Receipt', letters: 'Letter', documents: 'Document' };
+  let seq = 0;
+
+  function status(text, cls) {
+    const el = $('status');
+    el.className = 'card' + (cls ? ' ' + cls : '');
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+
+  function hit(r) {
+    const li = document.createElement('li');
+    li.className = 'hit';
+    const top = document.createElement('div');
+    top.className = 'hit-top';
+    const kind = document.createElement('span');
+    kind.className = 'badge';
+    kind.textContent = KIND[r.source] || r.source;
+    top.append(kind);
+    if (r.date) {
+      const d = document.createElement('span');
+      d.className = 'muted';
+      d.textContent = r.date;
+      top.append(d);
+    }
+    if (r.gone) {
+      const g = document.createElement('span');
+      g.className = 'badge gone';
+      g.textContent = 'left the mailbox';
+      top.append(g);
+    }
+    const score = document.createElement('span');
+    score.className = 'score';
+    score.textContent = Number(r.score).toFixed(3);
+    top.append(score);
+    const label = document.createElement('div');
+    label.className = 'label';
+    label.textContent = r.label || '';
+    const where = document.createElement('div');
+    where.className = 'where';
+    where.textContent = r.where || '';
+    li.append(top, label, where);
+    if (r.excerpt) {
+      const ex = document.createElement('div');
+      ex.className = 'excerpt';
+      ex.textContent = r.excerpt;
+      li.append(ex);
+    }
+    return li;
+  }
+
+  async function run(q) {
+    const mine = ++seq;
+    const sources = [];
+    if ($('src-mail').checked) sources.push('mail');
+    if ($('src-ocr').checked) sources.push('ocr');
+    if (!sources.length) { status('Pick mail, scans or both.', 'notice'); return; }
+    const params = new URLSearchParams({ q, limit: $('limit').value });
+    sources.forEach((s) => params.append('source', s));
+    if ($('live').checked) params.set('live_only', '1');
+    $('go').disabled = true;
+    $('results').replaceChildren();
+    status('Searching…');
+    try {
+      const reply = await fetch('/api/search?' + params, { headers: { Accept: 'application/json' } });
+      const data = await reply.json().catch(() => ({}));
+      if (mine !== seq) return;
+      if (!reply.ok) { status(data.error || 'The search failed.', 'error'); return; }
+      $('results').replaceChildren(...data.results.map(hit));
+      const notes = Object.entries(data.skipped || {}).map(([k, v]) => `${k === 'ocr' ? 'Scans' : 'Mail'} skipped: ${v}`);
+      status(notes.join(' ') || (data.results.length ? '' : 'Nothing matched.'), notes.length ? 'notice' : '');
+      history.replaceState(null, '', '/search?' + new URLSearchParams({ q }));
+    } catch (err) {
+      if (mine === seq) status('The search could not be reached.', 'error');
+    } finally {
+      if (mine === seq) $('go').disabled = false;
+    }
+  }
+
+  $('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = $('q').value.trim();
+    if (q) run(q);
+  });
+  const initial = new URLSearchParams(location.search).get('q');
+  if (initial) { $('q').value = initial.slice(0, 300); run($('q').value.trim()); }
+})();
+</script>
+</body>
+</html>
