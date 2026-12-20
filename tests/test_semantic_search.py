@@ -184,3 +184,7 @@ def test_the_viewer_page_and_the_sort_control_render(client) -> None:
     assert b"Back to results" in client.get("/search/item?source=mail&id=1").data
     page = client.get("/search").data
     assert b'id="sort"' in page and b"Newest first" in page and b"Oldest first" in page
+
+
+def test_the_viewer_names_a_locally_saved_body(client) -> None:
+    assert b"Full message, saved locally" in client.get("/search/item?source=mail&id=1").data
