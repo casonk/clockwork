@@ -10,6 +10,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [codecov:2026-12-20] **Raise patch coverage on PR #281: 92.1053% patched, 6 changed lines have no test coverage.** Files: web/semantic_search.py (5 missing, 93.05%), web/app.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:281, https://github.com/casonk/clockwork/pull/281#issuecomment-7882204390)
 - [ ] [manual:2026-12-05] **Cache 4K upscales again after the storage upgrade.** Background 4K renders are off:
   with read-ahead caching their caches were about 93% of each video, about 4.7 TiB for 703 titles, against about
   1.5 TiB free above the floor. Once there is room (or 4K renders much faster), set
