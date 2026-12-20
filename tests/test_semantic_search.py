@@ -35,8 +35,11 @@ DOC = {
             "where": "needs",
             "gone": True,
             "excerpt": "tuition due",
+            "url": "https://mail.google.com/mail/u/0/#all/abc",
             "secret": "must not pass",
-        }
+        },
+        {"source": "letters", "score": 0.5, "label": "x", "url": "javascript:alert(1)"},
+        {"source": "receipts", "score": 0.4, "label": "y", "url": "file:///etc/passwd"},
     ],
     "skipped": {"ocr": "Nothing embedded yet"},
     "extra": 1,
@@ -66,6 +69,8 @@ def test_a_query_runs_the_command_with_the_query_after_double_dash(client, monke
     assert seen["kwargs"].get("shell") is None and seen["kwargs"]["timeout"] > 0
     assert body["results"][0]["gone"] is True and body["skipped"] == DOC["skipped"]
     assert "secret" not in body["results"][0] and "extra" not in body
+    urls = [r["url"] for r in body["results"]]
+    assert urls == ["https://mail.google.com/mail/u/0/#all/abc", "", ""]  # only https links pass
 
 
 @pytest.mark.parametrize(
