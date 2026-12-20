@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -34,7 +35,10 @@ MAX_LIMIT = 50
 TIMEOUT_SECONDS = 120  # the first query after a cold start loads the embedding model
 # The vector store is a single-process file, so queries are served one at a time.
 _ONE_AT_A_TIME = threading.Lock()
-FIELDS = ("source", "score", "date", "label", "where", "gone", "excerpt", "url")
+FIELDS = ("source", "score", "date", "label", "where", "gone", "excerpt", "id", "url")
+ITEM_SOURCES = ("mail", "receipts", "letters", "documents")
+ITEM_ID = re.compile(r"[0-9]{1,30}")
+MAX_TEXT = 400_000  # characters of one record sent to the page
 
 
 def command() -> Path | None:
@@ -97,6 +101,11 @@ def api():
     if request.args.get("live_only") in {"1", "true", "on"}:
         argv.append("--live-only")
     argv += ["--", query]
+    return run(argv, clean)
+
+
+def run(argv: list[str], shape) -> Response:
+    """Run one intake command, one at a time, and return its JSON shaped by *shape*."""
     if not _ONE_AT_A_TIME.acquire(timeout=TIMEOUT_SECONDS):
         return _json(503, {"error": "another search is running; try again"})
     try:
@@ -117,6 +126,44 @@ def api():
         reason = (done.stderr.strip().splitlines() or ["the search failed"])[-1]
         return _json(502, {"error": reason[:300]})
     try:
-        return _json(200, clean(json.loads(done.stdout)))
-    except (json.JSONDecodeError, AttributeError):
+        return _json(200, shape(json.loads(done.stdout)))
+    except (json.JSONDecodeError, AttributeError, TypeError):
         return _json(502, {"error": "the search returned something unreadable"})
+
+
+def clean_item(document: dict) -> dict:
+    """One record, reduced to the fields the viewer shows."""
+    meta = [
+        [str(pair[0])[:60], str(pair[1])[:2000]]
+        for pair in document.get("meta", [])
+        if isinstance(pair, list) and len(pair) == 2
+    ]
+    url = str(document.get("url") or "")
+    return {
+        "source": str(document.get("source", "")),
+        "id": str(document.get("id", "")),
+        "title": str(document.get("title", ""))[:500],
+        "meta": meta,
+        "text": str(document.get("text", ""))[:MAX_TEXT],
+        "text_origin": str(document.get("text_origin", "")),
+        "translation": str(document.get("translation", ""))[:MAX_TEXT],
+        "url": url if url.startswith("https://") else "",
+        "notes": [str(n)[:300] for n in document.get("notes", [])],
+    }
+
+
+@bp.get("/search/item")
+def item_page():
+    return render_template("search-item.html")
+
+
+@bp.get("/api/search/item")
+def item_api():
+    source = request.args.get("source", "")
+    ident = request.args.get("id", "")
+    if source not in ITEM_SOURCES or not ITEM_ID.fullmatch(ident):
+        return _json(400, {"error": "that is not a result I can open"})
+    exe = command()
+    if exe is None:
+        return _json(503, {"error": "the intake command is not set up (see integrations)"})
+    return run([str(exe), "show", "--json", source, ident], clean_item)

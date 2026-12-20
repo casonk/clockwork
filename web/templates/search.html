@@ -61,6 +61,14 @@
             <option>10</option><option>20</option><option>50</option>
           </select>
         </label>
+        <label class="opt">Sort
+          <select id="sort" aria-label="Sort results">
+            <option value="score">Best match</option>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="source">Source, then best match</option>
+          </select>
+        </label>
       </div>
     </form>
   </section>
@@ -72,6 +80,27 @@
   const $ = (id) => document.getElementById(id);
   const KIND = { mail: 'Mail', receipts: 'Receipt', letters: 'Letter', documents: 'Document' };
   let seq = 0;
+  let current = [];
+
+  const ORDER = {
+    score: (a, b) => b.score - a.score,
+    newest: (a, b) => (b.date || '').localeCompare(a.date || '') || b.score - a.score,
+    oldest: (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || b.score - a.score,
+    source: (a, b) => a.source.localeCompare(b.source) || b.score - a.score,
+  };
+
+  function remember() {
+    const params = new URLSearchParams(location.search);
+    if ($('q').value.trim()) params.set('q', $('q').value.trim());
+    const sort = $('sort').value;
+    if (sort === 'score') params.delete('sort'); else params.set('sort', sort);
+    history.replaceState(null, '', '/search' + (params.toString() ? '?' + params : ''));
+  }
+
+  function paint() {
+    const order = ORDER[$('sort').value] || ORDER.score;
+    $('results').replaceChildren(...current.slice().sort(order).map(hit));
+  }
 
   function status(text, cls) {
     const el = $('status');
@@ -108,11 +137,10 @@
     const label = document.createElement('div');
     label.className = 'label';
     const safe = typeof r.url === 'string' && r.url.startsWith('https://');
-    if (safe) {
+    if (r.id) {
+      // The title opens the record here, so it can be read without leaving the site.
       const a = document.createElement('a');
-      a.href = r.url;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
+      a.href = '/search/item?' + new URLSearchParams({ source: r.source, id: r.id, q: $('q').value.trim() });
       a.textContent = r.label || r.where || 'Open';
       label.append(a);
     } else {
@@ -127,6 +155,13 @@
       ex.className = 'excerpt';
       ex.textContent = r.excerpt;
       li.append(ex);
+    }
+    if (r.id) {
+      const view = document.createElement('a');
+      view.className = 'open';
+      view.href = '/search/item?' + new URLSearchParams({ source: r.source, id: r.id, q: $('q').value.trim() });
+      view.textContent = 'Read here';
+      li.append(view, document.createTextNode(' · '));
     }
     if (safe) {
       const open = document.createElement('a');
@@ -157,10 +192,11 @@
       const data = await reply.json().catch(() => ({}));
       if (mine !== seq) return;
       if (!reply.ok) { status(data.error || 'The search failed.', 'error'); return; }
-      $('results').replaceChildren(...data.results.map(hit));
+      current = data.results;
+      paint();
       const notes = Object.entries(data.skipped || {}).map(([k, v]) => `${k === 'ocr' ? 'Scans' : 'Mail'} skipped: ${v}`);
       status(notes.join(' ') || (data.results.length ? '' : 'Nothing matched.'), notes.length ? 'notice' : '');
-      history.replaceState(null, '', '/search?' + new URLSearchParams({ q }));
+      remember();
     } catch (err) {
       if (mine === seq) status('The search could not be reached.', 'error');
     } finally {
@@ -168,12 +204,15 @@
     }
   }
 
+  $('sort').addEventListener('change', () => { paint(); remember(); });
   $('form').addEventListener('submit', (e) => {
     e.preventDefault();
     const q = $('q').value.trim();
     if (q) run(q);
   });
-  const initial = new URLSearchParams(location.search).get('q');
+  const startup = new URLSearchParams(location.search);
+  if (ORDER[startup.get('sort')]) $('sort').value = startup.get('sort');
+  const initial = startup.get('q');
   if (initial) { $('q').value = initial.slice(0, 300); run($('q').value.trim()); }
 })();
 </script>
