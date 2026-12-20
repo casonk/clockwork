@@ -34,7 +34,7 @@ MAX_LIMIT = 50
 TIMEOUT_SECONDS = 120  # the first query after a cold start loads the embedding model
 # The vector store is a single-process file, so queries are served one at a time.
 _ONE_AT_A_TIME = threading.Lock()
-FIELDS = ("source", "score", "date", "label", "where", "gone", "excerpt")
+FIELDS = ("source", "score", "date", "label", "where", "gone", "excerpt", "url")
 
 
 def command() -> Path | None:
@@ -57,11 +57,15 @@ def _json(status: int, body: dict) -> Response:
 
 def clean(document: dict) -> dict:
     """Only the fields the page shows, so nothing else the command printed is passed on."""
-    results = [
-        {key: row.get(key) for key in FIELDS}
-        for row in document.get("results", [])
-        if isinstance(row, dict)
-    ]
+    results = []
+    for row in document.get("results", []):
+        if not isinstance(row, dict):
+            continue
+        shown = {key: row.get(key) for key in FIELDS}
+        # A link is only ever followed to a secure address, never a script or local file.
+        if not str(shown["url"] or "").startswith("https://"):
+            shown["url"] = ""
+        results.append(shown)
     skipped = document.get("skipped") if isinstance(document.get("skipped"), dict) else {}
     return {"results": results, "skipped": {str(k): str(v)[:300] for k, v in skipped.items()}}
 
