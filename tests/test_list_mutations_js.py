@@ -23,3 +23,10 @@ def test_list_mutation_script_uses_canonical_response_without_reload():
     assert "data-list-mutation" in source
     assert "updateSummary(result.data)" in source
     assert "[data-list-summary]" in source
+
+
+def test_deleting_an_item_also_removes_its_adjacent_search_panel():
+    source = SCRIPT.read_text()
+
+    assert "row.nextElementSibling?.matches('.search-panel')" in source
+    assert "attachedPanel?.remove()" in source

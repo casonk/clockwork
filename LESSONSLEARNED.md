@@ -20,6 +20,11 @@ should change how future sessions work in this repo.
 
 ## Lessons
 
+- When a list row owns an adjacent detail or results panel, treat both nodes as one reconciliation unit. Deleting only
+  the row strands an interactive panel after its toggle disappears.
+- When an upstream search index requires every query word, recover a single typo only for sufficiently long titles:
+  omit one substantial word at a time, then compare each returned title against the complete original title before
+  showing it. The relaxed provider query supplies candidates; a local similarity threshold prevents broad false hits.
 - A browser draws its video menus itself, so a page that fullscreens a wrapper around `<video>`
   needs its own controls for anything that opens a menu. Content swapped in by autoplay is cloned
   without event listeners: delegate from a node that stays. In the iPad Simulator, an Appium web

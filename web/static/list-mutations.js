@@ -158,7 +158,11 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (action === 'delete-item') {
         const category = row.closest('.category');
+        const attachedPanel = row.nextElementSibling?.matches('.search-panel')
+          ? row.nextElementSibling
+          : null;
         row.remove();
+        attachedPanel?.remove();
         const survivor = category?.querySelector('[data-list-mutation-row]');
         if (survivor) updateCounts(survivor);
         updateSummary(result.data);
