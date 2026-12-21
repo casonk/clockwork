@@ -236,9 +236,9 @@ def test_the_home_page_has_a_themes_card(client):
     assert b'href="/themes"' in client.get("/home").data
 
 
-def test_the_services_menu_links_the_themes_page(client):
+def test_the_system_menu_links_the_themes_page(client):
     items = client.get("/api/site-nav").get_json()["items"]
-    menu = next(i for i in items if i["label"] == "Services")["menu"]
+    menu = next(i for i in items if i["label"] == "System")["menu"]
     entry = next(e for e in menu if e.get("label") == "Themes")
     assert entry["icon"] == "🎨" and entry["url"].endswith("/themes")
     assert 'href="/themes"' in client.get("/themes").get_data(as_text=True)
@@ -281,8 +281,8 @@ def test_menus_and_the_published_nav_apply_your_names_and_icons(client):
         "icon": "🥫",
         "url": "https://c.example/groceries",
     }
-    services = next(i for i in nav["items"] if i.get("align") == "right")["menu"]
-    assert any(e["label"] == "Everything" for e in services)
+    system = next(i for i in nav["items"] if i["label"] == "System")["menu"]
+    assert any(e["label"] == "Everything" for e in system)
     assert site_chrome.build_nav("https://c.example/", []) == site_chrome.build_nav(
         "https://c.example/", [], {}
     )
@@ -291,7 +291,7 @@ def test_menus_and_the_published_nav_apply_your_names_and_icons(client):
 def test_prefix_pages_and_all_services_are_flagged_for_the_template():
     entries = {
         e["path"]: e
-        for m in ("lists", "media", "services")
+        for m in ("lists", "media", "system")
         for e in site_chrome.site_menus()[m]["entries"]
     }
     assert entries["/library"]["prefix"] and entries["/groceries"]["prefix"]

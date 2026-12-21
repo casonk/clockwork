@@ -48,7 +48,7 @@ MEDIA_MENU = (
     ("To Listen", "🎧", "/to-listen"),
     ("Listening", "🎵", "/listening"),
 )
-SERVICES_MENU = (
+SYSTEM_MENU = (
     ("Clockwork", "⏰", "/"),
     ("Schedule", "🗓️", "/schedule"),
     ("Grandmaster Clock", "🎛️", "/grandmaster"),
@@ -67,7 +67,18 @@ FIXED_ITEMS = {
     "nav:lists": ("Lists", "✅"),
     "nav:media": ("Media", "🎬"),
     "nav:search": ("Search", "🔎"),
-    "nav:services": ("Services", "🧰"),
+    "nav:system": ("System", "⚙️"),
+    "nav:operations": ("Operations", "📊"),
+    "nav:apps": ("Apps", "🧩"),
+}
+
+SERVICE_GROUP_DESTINATIONS = {
+    "Monitoring": "operations",
+    "Pit Box": "operations",
+    "Pinned": "apps",
+    "Infrastructure": "apps",
+    "AI": "apps",
+    "Other": "apps",
 }
 
 
@@ -96,12 +107,20 @@ def entries_for(rows, labels: dict[str, dict[str, str]] | None = None) -> list[d
     return out
 
 
-def site_menus(labels: dict[str, dict[str, str]] | None = None) -> dict[str, dict]:
+def site_menus(
+    labels: dict[str, dict[str, str]] | None = None,
+    service_groups: list[dict] | None = None,
+) -> dict[str, dict]:
     """What the server-rendered top bar shows, with your names and icons applied."""
 
     def fixed(key: str) -> dict:
         label, icon = labelled(key, *FIXED_ITEMS[key], labels)
         return {"label": label, "icon": icon}
+
+    grouped = {"operations": [], "apps": []}
+    for group in service_groups or []:
+        destination = SERVICE_GROUP_DESTINATIONS.get(group.get("label"), "apps")
+        grouped[destination].append(group)
 
     return {
         "home": fixed("nav:home"),
@@ -109,10 +128,21 @@ def site_menus(labels: dict[str, dict[str, str]] | None = None) -> dict[str, dic
         "media": {**fixed("nav:media"), "entries": entries_for(MEDIA_MENU, labels)},
         # A tab of its own that links straight to the page instead of opening a menu.
         "search": {**fixed("nav:search"), "path": SEARCH_PATH},
-        "services": {
-            **fixed("nav:services"),
-            "mobile": "Sites",
-            "entries": entries_for(SERVICES_MENU, labels),
+        "system": {
+            **fixed("nav:system"),
+            "entries": entries_for(SYSTEM_MENU, labels),
+        },
+        "operations": {
+            **fixed("nav:operations"),
+            "mobile": "Ops",
+            "entries": [],
+            "groups": grouped["operations"],
+        },
+        "apps": {
+            **fixed("nav:apps"),
+            "entries": [],
+            "groups": grouped["apps"],
+            "align": "right",
         },
     }
 
@@ -122,7 +152,7 @@ def build_nav(
 ) -> dict:
     """The navigation document; ``base_url`` is Clockwork's own origin."""
     base = base_url.rstrip("/") + "/"
-    menus = site_menus(labels)
+    menus = site_menus(labels, service_groups)
 
     def own(path: str) -> str:
         return urljoin(base, path.lstrip("/"))
@@ -133,21 +163,24 @@ def build_nav(
             for e in menus[key]["entries"]
         ]
 
-    services: list[dict] = entries("services")
-    for group in service_groups:
-        services.append({"section": group["label"]})
-        for svc in group["services"]:
-            url = str(svc.get("url", ""))
-            if not url:
-                continue
-            services.append(
-                {
-                    "label": svc.get("display", svc.get("name", "")),
-                    "icon": svc.get("icon", ""),
-                    "url": own(url) if url.startswith("/") else url,
-                    "service": True,
-                }
-            )
+    def service_entries(key: str) -> list[dict]:
+        result = entries(key)
+        for group in menus[key].get("groups", []):
+            result.append({"section": group["label"]})
+            for svc in group["services"]:
+                url = str(svc.get("url", ""))
+                if not url:
+                    continue
+                result.append(
+                    {
+                        "label": svc.get("display", svc.get("name", "")),
+                        "icon": svc.get("icon", ""),
+                        "url": own(url) if url.startswith("/") else url,
+                        "service": True,
+                    }
+                )
+        return result
+
     return {
         "version": 1,
         "home": {**menus["home"], "url": own("/home")},
@@ -168,11 +201,21 @@ def build_nav(
                 "url": own(menus["search"]["path"]),
             },
             {
-                "label": menus["services"]["label"],
-                "mobile": "Sites",
-                "icon": menus["services"]["icon"],
-                "align": "right",
-                "menu": services,
+                "label": menus["system"]["label"],
+                "icon": menus["system"]["icon"],
+                "menu": service_entries("system"),
+            },
+            {
+                "label": menus["operations"]["label"],
+                "mobile": menus["operations"]["mobile"],
+                "icon": menus["operations"]["icon"],
+                "menu": service_entries("operations"),
+            },
+            {
+                "label": menus["apps"]["label"],
+                "icon": menus["apps"]["icon"],
+                "align": menus["apps"]["align"],
+                "menu": service_entries("apps"),
             },
         ],
     }

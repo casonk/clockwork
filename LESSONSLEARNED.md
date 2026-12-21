@@ -20,6 +20,9 @@ should change how future sessions work in this repo.
 
 ## Lessons
 
+- A default-collapsed section needs an explicit three-state model: no saved choice means use the default, while saved
+  `true` and `false` preserve collapse and expansion. Deleting the key on expansion makes the default override the
+  user's choice on the next reload. Render the default state in HTML too, avoiding a flash before JavaScript runs.
 - When a list row owns an adjacent detail or results panel, treat both nodes as one reconciliation unit. Deleting only
   the row strands an interactive panel after its toggle disappears.
 - When an upstream search index requires every query word, recover a single typo only for sufficiently long titles:
@@ -157,7 +160,7 @@ should change how future sessions work in this repo.
   other services is built from `web/site_chrome.py`, which mirrors `_site_nav.html`;
   `tests/test_site_chrome.py` compares the two so adding a page to one without the other fails.
   A Home card in the Clockwork group does not show up in that menu: `_site_service_groups` skips
-  the Clockwork group. A Clockwork page needs its own `SERVICES_MENU` entry and the matching link.
+  the Clockwork group. A Clockwork page needs its own `SYSTEM_MENU` entry and the matching link.
 
 - **Style pages with the system theme tokens; pass category hues through `--hue`.** A literal
   colour ignores the theme rotator and goes unreadable in the light theme. For data that needs

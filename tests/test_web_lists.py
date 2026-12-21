@@ -1309,7 +1309,7 @@ def test_to_watch_renders_torrent_and_library_controls(client, list_files):
     assert 'href="/api/watch-check"' not in html
     assert 'data-query="Napoleon Dynamite 2004"' in html
     assert 'data-query="Brazil 1985"' in html  # watched items can still be searched
-    assert html.count('class="search-panel"') == 2
+    assert html.count('class="search-panel') == 2
     assert "/api/torrent-add" in html
     assert "/api/series-build" in html
     assert "Add selected episodes" in html
@@ -1457,8 +1457,12 @@ def test_list_categories_offer_collapsible_open_and_completed_sections(client):
 
     assert 'data-group-toggle="open"' in html and "Open (1)" in html
     assert 'data-group-toggle="done"' in html and "Completed (1)" in html
+    assert 'data-group-toggle="open" aria-expanded="true"' in html
+    assert 'data-group-toggle="done" aria-expanded="false"' in html
     assert html.count('class="item" data-group="open"') == 1
-    assert html.count('class="item" data-group="done"') == 1
+    assert html.count('class="item group-collapsed" data-group="done"') == 1
+    assert 'remembered ? Boolean(saved[id]) : group === "done"' in html
+    assert "saved[id] = collapsed" in html
 
 
 def test_other_lists_do_not_render_torrent_controls(client):
@@ -1487,7 +1491,7 @@ def test_a_watched_item_keeps_its_torrent_search(client, list_files):
     html = client.get("/to-watch").get_data(as_text=True)
 
     assert html.count('title="Find torrent"') == 2
-    assert html.count('class="search-panel"') == 2
+    assert html.count('class="search-panel') == 2
 
 
 @pytest.mark.parametrize("page", ["to-read", "to-listen"])

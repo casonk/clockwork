@@ -405,9 +405,9 @@ def _inject_nav_categories() -> dict[str, object]:
 
 @app.context_processor
 def _inject_site_navigation() -> dict[str, object]:
+    service_groups = _site_service_groups(_load_portal_groups())
     return {
-        "site_service_groups": _site_service_groups(_load_portal_groups()),
-        "site_menus": site_chrome.site_menus(themes_admin.labels()),
+        "site_menus": site_chrome.site_menus(themes_admin.labels(), service_groups),
     }
 
 
@@ -10400,7 +10400,7 @@ def _label_catalog() -> list[dict]:
     for group, rows in (
         ("Lists menu", site_chrome.LISTS_MENU),
         ("Media menu", site_chrome.MEDIA_MENU),
-        ("Services menu", site_chrome.SERVICES_MENU),
+        ("System menu", site_chrome.SYSTEM_MENU),
     ):
         for label, icon, path in rows:
             items.append({"id": path, "group": group, "name": label, "icon": icon})

@@ -321,11 +321,11 @@
           {% set value = item[cfg.primary] %}
           {% set grp = "done" if item[cfg.status] else "open" %}
           {% if not flat and (loop.first or loop.previtem[cfg.status] != item[cfg.status]) %}
-          <button class="group-toggle" type="button" data-group-toggle="{{ grp }}" aria-expanded="true">{{ "Completed" if grp == "done" else "Open" }} ({{ (completed if grp == "done" else active)|length }})</button>
+          <button class="group-toggle" type="button" data-group-toggle="{{ grp }}" aria-expanded="{{ 'false' if grp == 'done' else 'true' }}">{{ "Completed" if grp == "done" else "Open" }} ({{ (completed if grp == "done" else active)|length }})</button>
           {% endif %}
           {% set find_torrent = cfg.key == "watch" %}
           {% set find_media = cfg.key in ("read", "listen") and not item[cfg.status] %}
-          <div class="item" data-group="{{ grp }}" data-list-mutation-row data-category="{{ cat.name }}" data-item="{{ value }}" data-status="{{ 'true' if item[cfg.status] else 'false' }}"{% if cfg.key == "invest" and invest_anchors.get(cat.name ~ "|" ~ value) %} id="{{ invest_anchors[cat.name ~ "|" ~ value] }}"{% endif %}{% if cfg.key in ("watch", "read", "listen") %} data-title="{{ value }}" data-year="{{ item.year or '' }}" data-category="{{ cat.name }}"{% if cfg.key == "watch" %} data-release-title="{{ item.release_title or '' }}"{% endif %}{% elif cfg.key == "invest" %} data-invest-anchor="item:{{ cat.name }}:{{ value }}"{% endif %}{% if cfg.key in ("watch", "listen") %} data-auto-lookup data-needed="{{ 'false' if item[cfg.status] else 'true' }}" data-lookup-kind="{{ 'movies' if cfg.key == 'watch' else 'music' }}" data-lookup-query="{{ value }}{% if item.year %} {{ item.year }}{% endif %}"{% endif %}>
+          <div class="item{% if grp == 'done' %} group-collapsed{% endif %}" data-group="{{ grp }}" data-list-mutation-row data-category="{{ cat.name }}" data-item="{{ value }}" data-status="{{ 'true' if item[cfg.status] else 'false' }}"{% if cfg.key == "invest" and invest_anchors.get(cat.name ~ "|" ~ value) %} id="{{ invest_anchors[cat.name ~ "|" ~ value] }}"{% endif %}{% if cfg.key in ("watch", "read", "listen") %} data-title="{{ value }}" data-year="{{ item.year or '' }}" data-category="{{ cat.name }}"{% if cfg.key == "watch" %} data-release-title="{{ item.release_title or '' }}"{% endif %}{% elif cfg.key == "invest" %} data-invest-anchor="item:{{ cat.name }}:{{ value }}"{% endif %}{% if cfg.key in ("watch", "listen") %} data-auto-lookup data-needed="{{ 'false' if item[cfg.status] else 'true' }}" data-lookup-kind="{{ 'movies' if cfg.key == 'watch' else 'music' }}" data-lookup-query="{{ value }}{% if item.year %} {{ item.year }}{% endif %}"{% endif %}>
             <form method="post" action="/{{ cfg.page }}/toggle-item" data-list-mutation="toggle-item">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="category" value="{{ cat.name }}">
@@ -456,7 +456,7 @@
             </form>
             {% if cfg.key in ("watch", "listen") and not item[cfg.status] %}<div class="lookup-results" data-lookup-results aria-live="polite">Waiting to look online…</div>{% endif %}
           </div>
-          {% if find_torrent or find_media %}<div class="search-panel" data-group="{{ grp }}" hidden></div>{% endif %}
+          {% if find_torrent or find_media %}<div class="search-panel{% if grp == 'done' %} group-collapsed{% endif %}" data-group="{{ grp }}" hidden></div>{% endif %}
         {% else %}
           <div class="item empty-item">Nothing here yet.</div>
         {% endfor %}
@@ -479,11 +479,11 @@
   </form>
 </main>
 <script>
-// Collapse a category's open or completed list; the choice lasts for this tab so it survives the reload after each action.
+// Completed starts collapsed; an explicit choice lasts for this tab so it survives the reload after each action.
 (function () {
   const key = "clockwork:{{ cfg.key }}:collapsed-groups";
   let saved = {};
-  try { saved = JSON.parse(sessionStorage.getItem(key) || "{}") || {}; } catch (_) { /* start expanded */ }
+  try { saved = JSON.parse(sessionStorage.getItem(key) || "{}") || {}; } catch (_) { /* use defaults */ }
   for (const button of document.querySelectorAll("[data-group-toggle]")) {
     const group = button.dataset.groupToggle;
     const id = button.closest(".category").id + "|" + group;
@@ -493,11 +493,12 @@
         node.classList.toggle("group-collapsed", collapsed);
       }
     };
-    apply(Boolean(saved[id]));
+    const remembered = Object.prototype.hasOwnProperty.call(saved, id);
+    apply(remembered ? Boolean(saved[id]) : group === "done");
     button.addEventListener("click", () => {
       const collapsed = button.getAttribute("aria-expanded") === "true";
       apply(collapsed);
-      if (collapsed) saved[id] = true; else delete saved[id];
+      saved[id] = collapsed;
       try { sessionStorage.setItem(key, JSON.stringify(saved)); } catch (_) { /* collapse still works */ }
     });
   }

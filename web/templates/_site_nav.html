@@ -11,17 +11,18 @@
     </details>
     {% endfor %}
     <a class="cw-site-nav__direct" href="{{ menus.search.path }}" {% if request.path == menus.search.path %}aria-current="page"{% endif %}>{{ menus.search.icon }} <span>{{ menus.search.label }}</span></a>
-    {% set menu = menus.services %}
-    <details class="cw-site-nav__group cw-site-nav__group--services">
-      <summary>{{ menu.icon }} <span class="cw-site-nav__desktop-label">{{ menu.label }}</span><span class="cw-site-nav__mobile-label">{{ menu.mobile }}</span></summary>
-      <div class="cw-site-nav__menu cw-site-nav__menu--services">{% for e in menu.entries %}
+    {% for menu in [menus.system, menus.operations, menus.apps] %}
+    <details class="cw-site-nav__group{% if menu.align == 'right' %} cw-site-nav__group--right{% endif %}">
+      <summary>{{ menu.icon }} <span class="cw-site-nav__desktop-label">{{ menu.label }}</span><span class="cw-site-nav__mobile-label">{{ menu.mobile or menu.label }}</span></summary>
+      <div class="cw-site-nav__menu">{% for e in menu.entries %}
         <a href="{{ e.path }}" {% if e.mark and (request.path.startswith(e.path) if e.prefix else request.path == e.path) %}aria-current="page"{% endif %}>{% if e.icon %}{{ e.icon }} {% endif %}{{ e.label }}</a>{% endfor %}
-        {% for group in site_service_groups %}
+        {% for group in menu.groups or [] %}
         <div class="cw-site-nav__section">{{ group.label }}</div>
         {% for svc in group.services %}<a href="{{ svc.url }}">{{ svc.icon }} {{ svc.display }}</a>{% endfor %}
         {% endfor %}
       </div>
     </details>
+    {% endfor %}
   </div>
   <div class="cw-site-nav__themewrap">
     <button type="button" class="cw-site-nav__rotator" data-type-cycle="font" aria-label="Font. Switch the font." title="Font. Switch the font."><span aria-hidden="true">Aa</span><span class="cw-site-nav__desktop-label" data-type-font>System</span></button>

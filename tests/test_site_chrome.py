@@ -27,8 +27,8 @@ def test_menus_match_the_server_rendered_navigation():
     links = template_links()
     assert [p for _, _, p in site_chrome.LISTS_MENU] == links["Lists"]
     assert [p for _, _, p in site_chrome.MEDIA_MENU] == links["Media"]
-    services = [p for _, _, p in site_chrome.SERVICES_MENU]
-    assert services == links["Services"][: len(services)]
+    system = [p for _, _, p in site_chrome.SYSTEM_MENU]
+    assert system == links["System"][: len(system)]
 
 
 def test_build_nav_makes_absolute_links_and_flags_services():
@@ -45,25 +45,40 @@ def test_build_nav_makes_absolute_links_and_flags_services():
             ],
         },
         {
-            "label": "Clockwork",
+            "label": "Infrastructure",
             "services": [{"name": "x", "display": "Local", "icon": "", "url": "/local"}],
+        },
+        {
+            "label": "Monitoring",
+            "services": [{"name": "m", "display": "Metrics", "url": "https://metrics.example"}],
         },
     ]
     nav = site_chrome.build_nav("https://clock.example", groups)
 
     assert nav["home"]["url"] == "https://clock.example/home"
-    assert [i["label"] for i in nav["items"]] == ["Lists", "Media", "Search", "Services"]
+    assert [i["label"] for i in nav["items"]] == [
+        "Lists",
+        "Media",
+        "Search",
+        "System",
+        "Operations",
+        "Apps",
+    ]
     tab = next(i for i in nav["items"] if i["label"] == "Search")
     assert tab["url"].endswith("/search") and "menu" not in tab  # a direct link, not a menu
     lists = next(i for i in nav["items"] if i["label"] == "Lists")
     assert lists["menu"][0]["url"] == "https://clock.example/groceries"
-    menu = next(i for i in nav["items"] if i["label"] == "Services")["menu"]
-    assert menu[0] == {"label": "Clockwork", "icon": "⏰", "url": "https://clock.example/"}
-    assert {"section": "Pinned"} in menu
-    sample = next(e for e in menu if e.get("label") == "Sample App")
+    system = next(i for i in nav["items"] if i["label"] == "System")["menu"]
+    assert system[0] == {"label": "Clockwork", "icon": "⏰", "url": "https://clock.example/"}
+    apps = next(i for i in nav["items"] if i["label"] == "Apps")["menu"]
+    assert {"section": "Pinned"} in apps and {"section": "Infrastructure"} in apps
+    sample = next(e for e in apps if e.get("label") == "Sample App")
     assert sample["service"] is True and sample["url"] == "https://sample.example/"
-    local = next(e for e in menu if e.get("label") == "Local")
+    local = next(e for e in apps if e.get("label") == "Local")
     assert local["url"] == "https://clock.example/local"
+    operations = next(i for i in nav["items"] if i["label"] == "Operations")["menu"]
+    assert {"section": "Monitoring"} in operations
+    assert next(e for e in operations if e.get("label") == "Metrics")["service"] is True
 
 
 def test_publish_writes_both_files_once_and_skips_a_missing_directory(tmp_path, monkeypatch):
@@ -88,7 +103,14 @@ def test_api_site_nav_serves_the_document():
 
     assert response.status_code == 200
     assert body["home"]["url"].endswith("/home")
-    assert [i["label"] for i in body["items"]] == ["Lists", "Media", "Search", "Services"]
+    assert [i["label"] for i in body["items"]] == [
+        "Lists",
+        "Media",
+        "Search",
+        "System",
+        "Operations",
+        "Apps",
+    ]
 
 
 def test_vendored_chrome_script_matches_traction_control():
