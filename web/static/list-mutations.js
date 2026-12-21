@@ -83,6 +83,40 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  // Move a row (and its attached search panel) into its Open / Completed group.
+  const regroup = (row, active) => {
+    const items = row.parentElement;
+    if (!items || !items.querySelector('[data-group-toggle]')) return;
+    const group = active ? 'done' : 'open';
+    const panel = row.nextElementSibling?.matches('.search-panel') ? row.nextElementSibling : null;
+    const groupNodes = name => [...items.children].filter(node => node.dataset.group === name);
+    let button = items.querySelector(`[data-group-toggle="${group}"]`);
+    if (!button) {
+      button = document.createElement('button');
+      button.className = 'group-toggle';
+      button.type = 'button';
+      button.dataset.groupToggle = group;
+      button.setAttribute('aria-expanded', String(group === 'open'));
+      button.addEventListener('click', () => {
+        const collapsed = button.getAttribute('aria-expanded') === 'true';
+        button.setAttribute('aria-expanded', String(!collapsed));
+        for (const node of groupNodes(group)) node.classList.toggle('group-collapsed', collapsed);
+      });
+      // Open comes first, Completed last.
+      if (group === 'open') items.prepend(button); else items.append(button);
+    }
+    const members = groupNodes(group).filter(node => node !== row && node !== panel);
+    const anchor = members.length ? members[members.length - 1] : button;
+    anchor.after(row);
+    if (panel) row.after(panel);
+    const collapsed = button.getAttribute('aria-expanded') !== 'true';
+    row.classList.toggle('group-collapsed', collapsed);
+    panel?.classList.toggle('group-collapsed', collapsed);
+    if (panel) panel.dataset.group = group;
+    const other = items.querySelector(`[data-group-toggle="${active ? 'open' : 'done'}"]`);
+    if (other && !groupNodes(active ? 'open' : 'done').length) other.remove();
+  };
+
   const applyItem = (row, item, action, data) => {
     if (action === 'toggle-favorite') {
       const active = Boolean(item.favorite);
@@ -100,6 +134,7 @@ document.addEventListener('DOMContentLoaded', () => {
     row.dataset.status = String(active);
     row.dataset.needed = String(!active);
     row.dataset.group = active ? 'done' : 'open';
+    if (action === 'toggle-item') regroup(row, active);
     const button = row.querySelector('.check-btn');
     const title = row.querySelector('.item-name, .item-title');
     if (main.dataset.listKind === 'groceries') {
@@ -127,6 +162,25 @@ document.addEventListener('DOMContentLoaded', () => {
     updateCounts(row);
     updateSummary(data);
   };
+
+  // Playback elsewhere can complete items (library watch hook); re-sync a tab left in the background.
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (!hiddenAt || Date.now() - hiddenAt < 30000) return;
+    hiddenAt = 0;
+    try {
+      const response = await fetch(main.dataset.listApi, { credentials: 'same-origin' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) return;
+      for (const row of main.querySelectorAll('[data-list-mutation-row]')) {
+        const item = canonicalItem(result.data, { category: row.dataset.category, item: row.dataset.item });
+        if (item && Boolean(item[main.dataset.statusField]) !== (row.dataset.status === 'true')) {
+          applyItem(row, item, 'toggle-item', result.data);
+        }
+      }
+    } catch (_) { /* stale until the next visit */ }
+  });
 
   document.addEventListener('submit', async event => {
     const form = event.target.closest('form[data-list-mutation]');
