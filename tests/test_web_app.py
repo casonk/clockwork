@@ -1636,7 +1636,8 @@ def test_site_navigation_groups_registry_services_and_keeps_pins_first(tmp_path,
     )
     monkeypatch.setattr(web_app, "WIRING_HARNESS_DIR", tmp_path)
 
-    response = web_app.app.test_client().get("/home")
+    client = web_app.app.test_client()
+    response = client.get("/home")
     assert response.status_code == 200
     assert '<span class="card-name">To Code</span>' in response.get_data(as_text=True)
     nav = (
@@ -1644,12 +1645,22 @@ def test_site_navigation_groups_registry_services_and_keeps_pins_first(tmp_path,
         .split('<nav class="cw-site-nav"', 1)[1]
         .split("</nav>", 1)[0]
     )
-    assert nav.index("Pinned") < nav.index("Monitoring")
     assert nav.count('href="https://pinned.example.invalid"') == 1
     assert nav.count('href="https://other.example.invalid"') == 1
     assert 'href="/groceries"' in nav
     assert 'href="/library"' in nav
     assert 'href="/to-code"' in nav
+    items = client.get("/api/site-nav").get_json()["items"]
+    apps = next(item["menu"] for item in items if item["label"] == "Apps")
+    operations = next(item["menu"] for item in items if item["label"] == "Operations")
+    assert {"section": "Pinned"} in apps
+    assert next(item for item in apps if item.get("label") == "Pinned Example")["url"] == (
+        "https://pinned.example.invalid"
+    )
+    assert {"section": "Monitoring"} in operations
+    assert next(item for item in operations if item.get("label") == "Other Example")["url"] == (
+        "https://other.example.invalid"
+    )
 
 
 def _unit_job(name: str) -> dict:

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The top bar replaces the 29-row Services dropdown with three focused menus: System for Clockwork controls,
+  Operations for monitoring and remote administration, and Apps for user-facing and infrastructure services such as
+  Magneto. The shared bar injected into other services uses the same grouping, including a six-item mobile layout.
+- Completed rows on list pages now start minimized. Expanding or collapsing either Completed or Open is remembered for
+  the rest of the browser tab, including across action-triggered reloads.
+- Checking an item on a grouped list moves it into Completed (or back to Open) immediately, and a list tab left in the
+  background re-syncs item statuses when you return, so playback-completed To Watch items no longer look stale.
 - The Search viewer labels a mail body saved locally as such (intake now keeps full mail bodies in its index, so a message opens quickly and stays readable in full after it leaves the mailbox).
 
 - Search: sort results by best match, newest, oldest or source (kept in the address, so Back keeps it), and read a result without leaving the site. A result's title opens `/search/item`, which shows a scan's OCR text, translation and details, or a mail's headers and its full body read from the mailbox (read-only, never marks it read; mail that has left the mailbox shows its saved excerpt and says so). Text is shown as plain text only. Needs `intake show`.
