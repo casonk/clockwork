@@ -28,7 +28,6 @@ Mark items `[x]` when complete and move them to Done.
   `.github/workflows/safari.yml`, `.github/workflows/ci.yml`, `docs/safari-testing.md`.
 - [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
 
-- [ ] [codecov:2026-11-20] **Raise patch coverage on PR #234: 57.1429% patched, 3 changed lines have no test coverage.** Files: web/app.py (2 missing, 0%), web/status_helpers.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:234, https://github.com/casonk/clockwork/pull/234#issuecomment-7048929628)
 - [x] [codecov:2026-11-18] **Raise patch coverage on PR #221: 94.1176% patched, 2 changed lines have no test coverage.** Files: web/media_library.py (2 missing, 91.66%). Add tests for the uncovered lines. (codecov-pr:221, https://github.com/casonk/clockwork/pull/221#issuecomment-6970009577) Done 2026-12-23: covered the invalid provider-year fallback while preserving the fuzzy title suggestion.
 - [ ] [codecov:2026-11-19] **Raise patch coverage on PR #226: 90.1409% patched, 7 changed lines have no test coverage.** Files: web/app.py (5 missing, 90.9%), web/library_pages.py (2 missing, 75%). Add tests for the uncovered lines. (codecov-pr:226, https://github.com/casonk/clockwork/pull/226#issuecomment-7014507269)
 - [ ] [codecov:2026-11-19] **Raise patch coverage on PR #227: 96% patched, 2 changed lines have no test coverage.** Files: web/youtube_api.py (2 missing, 94.87%). Add tests for the uncovered lines. (codecov-pr:227, https://github.com/casonk/clockwork/pull/227#issuecomment-7014552715)
@@ -79,6 +78,8 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [codecov:2026-11-20] **Raise patch coverage on PR #234: 57.1429% patched, 3 changed lines have no test coverage.** Files: web/app.py (2 missing, 0%), web/status_helpers.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:234, https://github.com/casonk/clockwork/pull/234#issuecomment-7048929628) Done 2026-12-23.
 
 - [x] [codecov:2026-11-25] **Raise patch coverage on PR #239: 88.4615% patched, 15 changed lines have no test coverage.** Files: web/system_units.py (9 missing, 86.76%), web/app.py (6 missing, 90.32%). Add tests for the uncovered lines. (codecov-pr:239, https://github.com/casonk/clockwork/pull/239#issuecomment-7152377709) Done 2026-12-23: only the Python 3.10 `tomli` fallback stays uncovered (3.11 is now the floor).
 
