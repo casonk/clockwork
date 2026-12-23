@@ -73,6 +73,9 @@ FIXED_ITEMS = {
     "nav:pins": ("Pins", "⭐"),
 }
 
+# Shorter names for the phone bar. A name you set yourself is shown as it is.
+SHORT_LABELS = {"nav:search": "Find", "nav:system": "Sys", "nav:operations": "Ops"}
+
 SERVICE_GROUP_DESTINATIONS = {
     "Monitoring": "operations",
     "Pit Box": "operations",
@@ -116,7 +119,8 @@ def site_menus(
 
     def fixed(key: str) -> dict:
         label, icon = labelled(key, *FIXED_ITEMS[key], labels)
-        return {"label": label, "icon": icon}
+        short = SHORT_LABELS.get(key) if label == FIXED_ITEMS[key][0] else None
+        return {"label": label, "icon": icon, **({"mobile": short} if short else {})}
 
     grouped = {"operations": [], "apps": [], "pins": []}
     for group in service_groups or []:
@@ -135,7 +139,6 @@ def site_menus(
         },
         "operations": {
             **fixed("nav:operations"),
-            "mobile": "Ops",
             "entries": [],
             "groups": grouped["operations"],
         },
@@ -189,49 +192,26 @@ def build_nav(
                 )
         return result
 
+    def item(key: str, **extra) -> dict:
+        shown = {k: menus[key][k] for k in ("label", "mobile", "icon") if k in menus[key]}
+        return {**shown, **extra}
+
     return {
         "version": 1,
         "home": {**menus["home"], "url": own("/home")},
         "items": [
-            {
-                "label": menus["lists"]["label"],
-                "icon": menus["lists"]["icon"],
-                "menu": entries("lists"),
-            },
-            {
-                "label": menus["media"]["label"],
-                "icon": menus["media"]["icon"],
-                "menu": entries("media"),
-            },
-            {
-                "label": menus["search"]["label"],
-                "icon": menus["search"]["icon"],
-                "url": own(menus["search"]["path"]),
-            },
-            {
-                "label": menus["system"]["label"],
-                "icon": menus["system"]["icon"],
-                "menu": service_entries("system"),
-            },
-            {
-                "label": menus["operations"]["label"],
-                "mobile": menus["operations"]["mobile"],
-                "icon": menus["operations"]["icon"],
-                "menu": service_entries("operations"),
-            },
-            {
-                "label": menus["apps"]["label"],
-                "icon": menus["apps"]["icon"],
-                "align": menus["apps"]["align"],
-                "menu": service_entries("apps"),
-            },
-            {
-                "label": menus["pins"]["label"],
-                "icon": menus["pins"]["icon"],
-                "align": menus["pins"]["align"],
-                "menu": service_entries("pins")
+            item("lists", menu=entries("lists")),
+            item("media", menu=entries("media")),
+            item("search", url=own(menus["search"]["path"])),
+            item("system", menu=service_entries("system")),
+            item("operations", menu=service_entries("operations")),
+            item("apps", menu=service_entries("apps"), align=menus["apps"]["align"]),
+            item(
+                "pins",
+                menu=service_entries("pins")
                 or [{"label": "Star a card on Home", "icon": "☆", "url": own("/home")}],
-            },
+                align=menus["pins"]["align"],
+            ),
         ],
     }
 
