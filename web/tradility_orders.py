@@ -443,13 +443,36 @@ def transfers():
 
 @bp.post("/api/tradility-trade/batch/<step>")
 def batch_step(step: str):
-    """Preview or confirm a ladder (the trader service enforces the policy, limits and the phrase)."""
-    if step not in ("preview", "confirm"):
+    """Preview, confirm or cancel a ladder (the trader service enforces the policy, limits and phrase)."""
+    if step not in ("preview", "confirm", "cancel"):
         abort(404)
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"ok": False, "error": "send a JSON object"}), 400
     code, payload = call_trader("POST", f"/batch/{step}", body)
+    return jsonify(payload), code
+
+
+@bp.get("/api/tradility-trade/session-vwap/<path:ticker>")
+def trade_session_vwap(ticker: str):
+    """Today's VWAP from intraday bars (read-only, from the trader service)."""
+    ticker = _ticker(ticker)
+    code, payload = call_trader("GET", f"/session-vwap/{ticker}")
+    return jsonify(payload), code
+
+
+@bp.get("/api/tradility-trade/options/<path:ticker>")
+def trade_options(ticker: str):
+    """The read-only option chain; there is no option order path."""
+    ticker = _ticker(ticker)
+    code, payload = call_trader("GET", f"/options/{ticker}")
+    return jsonify(payload), code
+
+
+@bp.get("/api/tradility-trade/ladders")
+def trade_ladders():
+    """The placed ladders that can still be cancelled as a whole."""
+    code, payload = call_trader("GET", "/ladders")
     return jsonify(payload), code
 
 

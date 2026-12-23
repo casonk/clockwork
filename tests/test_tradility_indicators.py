@@ -111,7 +111,7 @@ def test_fundamentals_read_as_a_buy_probability_and_join_the_others():
 
 
 def test_the_fundamentals_card_and_button_are_in_the_page():
-    assert 'data-ind="fund"' in TEMPLATE and "Fundamentals · Schwab" in TEMPLATE
+    assert 'data-ind="fund"' in TEMPLATE and "Fundamentals · ${" in TEMPLATE
     assert "${fundamentalsCardHtml(t)}" in TEMPLATE
 
 
