@@ -1814,6 +1814,29 @@ def test_keepwarm_refreshes_the_last_requested_units(monkeypatch):
     assert seen == [[("a.timer", "user")]]
 
 
+def test_keepwarm_survives_a_cache_that_is_being_replaced(monkeypatch):
+    class Changing(dict):
+        def __iter__(self):
+            raise RuntimeError("dictionary changed size during iteration")
+
+    class Stop(Exception):
+        pass
+
+    ticks = iter([None, Stop()])
+
+    def fake_sleep(_seconds):
+        step = next(ticks)
+        if step is not None:
+            raise step
+
+    monkeypatch.setattr(web_app, "_status_cache", Changing())
+    monkeypatch.setattr(web_app, "_refresh_statuses", lambda key: pytest.fail("no key was read"))
+    monkeypatch.setattr(web_app.time, "sleep", fake_sleep)
+    # Reaching the second sleep shows the loop went on instead of dying.
+    with pytest.raises(Stop):
+        web_app._keep_statuses_warm()
+
+
 def test_registry_doc_reparses_only_when_the_file_changes(tmp_path, monkeypatch):
     path = tmp_path / "services.toml"
     path.write_text('[[services]]\nname = "a"\n', encoding="utf-8")

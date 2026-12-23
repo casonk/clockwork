@@ -26,7 +26,6 @@ Mark items `[x]` when complete and move them to Done.
   minutes. Options: re-run such jobs automatically, run the macOS jobs less often, or register a
   self-hosted Mac runner (weigh its risk first: this repository is public). Files:
   `.github/workflows/safari.yml`, `.github/workflows/ci.yml`, `docs/safari-testing.md`.
-- [ ] [codecov:2026-11-25] **Raise patch coverage on PR #243: 85% patched, 3 changed lines have no test coverage.** Files: web/app.py (3 missing, 85%). Add tests for the uncovered lines. (codecov-pr:243, https://github.com/casonk/clockwork/pull/243#issuecomment-7155560694)
 - [ ] [codecov:2026-11-25] **Raise patch coverage on PR #239: 88.4615% patched, 15 changed lines have no test coverage.** Files: web/system_units.py (9 missing, 86.76%), web/app.py (6 missing, 90.32%). Add tests for the uncovered lines. (codecov-pr:239, https://github.com/casonk/clockwork/pull/239#issuecomment-7152377709)
 - [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
 
@@ -81,6 +80,8 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [codecov:2026-11-25] **Raise patch coverage on PR #243: 85% patched, 3 changed lines have no test coverage.** Files: web/app.py (3 missing, 85%). Add tests for the uncovered lines. (codecov-pr:243, https://github.com/casonk/clockwork/pull/243#issuecomment-7155560694) Done 2026-12-23.
 
 - [x] [codecov:2026-12-05] **Raise patch coverage on PR #270: 55.3505% patched, 242 changed lines have no test coverage.** Files: web/upscale.py (100 missing, 60%), web/rife/ifnet_v4_25.py (91 missing, 0%), web/interpolate.py (32 missing, 57.89%), web/library_pages.py (10 missing, 88.37%), web/rife/warplayer.py (9 missing, 0%). Add tests for the uncovered lines. (codecov-pr:270, https://github.com/casonk/clockwork/pull/270#issuecomment-7428494074) Done 2026-12-23: the render, request and `Interpolator` paths are covered with fake torch and ffmpeg; the vendored RIFE files are tested where PyTorch is installed (3 passed on CPU) and left out of Codecov, as they already are from lint.
 
