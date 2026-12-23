@@ -70,3 +70,13 @@ def _isolated_portfolio_site(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("PORTFOLIO_STORE", str(tmp_path_factory.mktemp("portfolio-store")))
     monkeypatch.delenv("PORTFOLIO_SITE_DIR", raising=False)
     monkeypatch.delenv("PORTFOLIO_ALLOWED_HOSTS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_site_chrome(tmp_path_factory, monkeypatch):
+    """Never publish the top bar into the directory the live sites read."""
+    directory = tmp_path_factory.mktemp("site-chrome") / "absent"
+    for module in list(sys.modules.values()):
+        source = getattr(module, "__file__", None)
+        if source and Path(source) == _WEB_APP.parent / "site_chrome.py":
+            monkeypatch.setattr(module, "DEFAULT_CHROME_DIR", directory)

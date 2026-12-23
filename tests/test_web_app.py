@@ -1544,39 +1544,6 @@ def test_cron_autogeneration_requires_explicit_opt_in(monkeypatch):
     assert web_app._autogenerate_cron_enabled() is True
 
 
-def test_top_bar_links_pinned_services_from_the_registry():
-    groups = [
-        (
-            "Other",
-            [
-                {
-                    "name": "example-web",
-                    "url": "https://example.home.internal",
-                    "icon": "💼",
-                    "display": "Example",
-                    "top_bar": True,
-                }
-            ],
-        ),
-        (
-            "AI",
-            [
-                {
-                    "name": "session-control",
-                    "url": "https://sessions.home.internal",
-                    "icon": "🤖",
-                    "display": "S",
-                }
-            ],
-        ),
-    ]
-
-    assert [c["url"] for c in web_app._top_bar_services(groups)] == [
-        "https://example.home.internal"
-    ]
-    assert web_app._top_bar_services([]) == []
-
-
 def test_registry_entry_sets_top_bar_pin_and_icon(tmp_path, monkeypatch):
     (tmp_path / "services.local.toml").write_text(
         "[[services]]\n"
@@ -1587,8 +1554,9 @@ def test_registry_entry_sets_top_bar_pin_and_icon(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(web_app, "WIRING_HARNESS_DIR", tmp_path)
     with web_app.app.test_request_context("/home", base_url="https://clockwork.home.internal"):
-        pinned = web_app._top_bar_services(web_app._load_portal_groups())
-    assert [(c["name"], c["icon"]) for c in pinned] == [("example-web", "💼")]
+        pinned = web_app._site_service_groups(web_app._load_portal_groups())[0]
+    assert pinned["label"] == "Pinned"
+    assert [(c["name"], c["icon"]) for c in pinned["services"]] == [("example-web", "💼")]
 
 
 def test_auto_pass_registry_entry_gets_an_infrastructure_home_card(tmp_path, monkeypatch):
@@ -1653,8 +1621,9 @@ def test_site_navigation_groups_registry_services_and_keeps_pins_first(tmp_path,
     items = client.get("/api/site-nav").get_json()["items"]
     apps = next(item["menu"] for item in items if item["label"] == "Apps")
     operations = next(item["menu"] for item in items if item["label"] == "Operations")
-    assert {"section": "Pinned"} in apps
-    assert next(item for item in apps if item.get("label") == "Pinned Example")["url"] == (
+    pins = next(item["menu"] for item in items if item["label"] == "Pins")
+    assert {"section": "Pinned"} not in apps
+    assert next(item for item in pins if item.get("label") == "Pinned Example")["url"] == (
         "https://pinned.example.invalid"
     )
     assert {"section": "Monitoring"} in operations
@@ -1917,3 +1886,34 @@ def test_update_rate_reports_the_values_in_effect(monkeypatch):
     assert client.get("/api/update-rate").get_json()["summary"] == "statuses ≤ 60 s old"
     monkeypatch.setattr(web_app, "_STATUS_MAX_STALE_S", 0.0)
     assert client.get("/api/update-rate").get_json()["summary"] == "statuses read on every load"
+
+
+def test_starring_a_card_moves_it_into_the_pins_menu(tmp_path, monkeypatch):
+    monkeypatch.setattr(web_app, "WIRING_HARNESS_DIR", tmp_path)
+    monkeypatch.setattr(web_app.home_cards, "FILE", tmp_path / "home-cards.json")
+    client = web_app.app.test_client()
+    same_origin = {"Sec-Fetch-Site": "same-origin"}
+
+    def pins():
+        items = client.get("/api/site-nav").get_json()["items"]
+        menu = next(item["menu"] for item in items if item["label"] == "Pins")
+        return [entry["label"] for entry in menu if "section" not in entry]
+
+    def star(name, starred):
+        return client.post(
+            "/home/star", data={"name": name, "starred": starred}, headers=same_origin
+        )
+
+    assert pins() == ["Star a card on Home"]
+    assert star("clockwork-grandmaster", "1").status_code == 303
+    assert len(pins()) == 1 and pins() != ["Star a card on Home"]
+    assert 'aria-pressed="true"' in client.get("/home").get_data(as_text=True)
+    assert star("clockwork-grandmaster", "0").status_code == 303
+    assert pins() == ["Star a card on Home"]
+    assert star("no-such-card", "1").status_code == 400
+
+
+def test_first_star_keeps_registry_pins(tmp_path, monkeypatch):
+    monkeypatch.setattr(web_app.home_cards, "FILE", tmp_path / "home-cards.json")
+    web_app.home_cards.set_starred("second-web", True, default={"first-web"})
+    assert web_app.home_cards.starred_names({"first-web"}) == {"first-web", "second-web"}

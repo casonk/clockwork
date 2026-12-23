@@ -2984,10 +2984,8 @@ def test_the_home_page_shows_one_tradility_card_and_the_service_stays_in_the_men
         "Tradility technical analysis and trading dashboard" in html
     )  # still in the Services menu
     # the Services menu is fed by the same groups, not by the Home filter
-    pinned = web_app._top_bar_services(
-        [("Tradility", [{"name": "tradility-web", "top_bar": True}])]
-    )
-    assert [c["name"] for c in pinned] == ["tradility-web"]
+    pinned = web_app._default_pins([("Tradility", [{"name": "tradility-web", "top_bar": True}])])
+    assert pinned == {"tradility-web"}
 
 
 def test_home_groups_drop_hidden_services_and_empty_groups_and_can_be_switched_off(monkeypatch):

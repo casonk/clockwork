@@ -2631,6 +2631,13 @@ def _publish_site_chrome() -> bool:
         return site_chrome.publish_everywhere(_site_nav_document("https://clockwork.invalid/"))
 
 
+def _publish_site_chrome_quietly() -> None:
+    try:
+        _publish_site_chrome()
+    except Exception as exc:  # the periodic publisher retries
+        print(f"clockwork-web  could not publish the site top bar: {exc}", file=sys.stderr)
+
+
 def _publish_site_chrome_forever(interval: float = 300.0) -> None:
     while True:
         try:
@@ -10356,28 +10363,30 @@ def _load_nav_categories() -> list[dict]:
     ]
 
 
-def _top_bar_services(groups: list[tuple[str, list[dict]]]) -> list[dict]:
-    """Portal cards pinned to the /home top bar, in registry order.
+def _default_pins(groups: list[tuple[str, list[dict]]]) -> set[str]:
+    """Cards with ``top_bar = true`` in the registry: the pins until you star or unstar one."""
+    return {card["name"] for _, cards in groups for card in cards if card.get("top_bar")}
 
-    A service is pinned by ``top_bar = true`` in its wiring-harness registry
-    entry, so the pins (which may name private services) stay in the ignored
-    local registry rather than in this repository.
-    """
-    return [card for _, group_cards in groups for card in group_cards if card.get("top_bar")]
+
+def _starred_names(groups: list[tuple[str, list[dict]]]) -> set[str]:
+    """The pinned cards. Stars are saved in the ignored ``config/home-cards.json``, so names of
+    private services stay out of this repository."""
+    return home_cards.starred_names(_default_pins(groups))
 
 
 def _site_service_groups(groups: list[tuple[str, list[dict]]]) -> list[dict]:
-    """Put registry pins first, then group the other service links."""
+    """Starred cards as the Pins group first, then the other service links by group.
+
+    Clockwork's own cards are already in the other menus, so they appear here only when starred.
+    """
+    starred = _starred_names(groups)
     pinned = []
     remaining = []
     for label, cards in groups:
-        if label == "Clockwork":
-            continue
-        pinned.extend(card for card in cards if card.get("top_bar") and not card.get("placeholder"))
-        unpinned = [
-            card for card in cards if not card.get("top_bar") and not card.get("placeholder")
-        ]
-        if unpinned:
+        cards = [card for card in cards if not card.get("placeholder")]
+        pinned.extend(card for card in cards if card["name"] in starred)
+        unpinned = [card for card in cards if card["name"] not in starred]
+        if unpinned and label != "Clockwork":
             remaining.append({"label": label, "services": unpinned})
     if pinned:
         remaining.insert(0, {"label": "Pinned", "services": pinned})
@@ -10705,8 +10714,26 @@ def _home_groups(
 
 @app.get("/home")
 def home():
-    groups = _home_groups(_load_portal_groups(), _home_hidden_services())
-    return render_template("home.html", groups=groups)
+    every = _load_portal_groups()
+    groups = _home_groups(every, _home_hidden_services())
+    return render_template("home.html", groups=groups, starred=_starred_names(every))
+
+
+@app.post("/home/star")
+def home_star():
+    """Form: name, starred ("1" or "0"). Adds a card to the Pins menu, or takes it out."""
+    name = request.form.get("name", "")
+    groups = _load_portal_groups()
+    wanted = request.form.get("starred")
+    if wanted not in ("0", "1") or name not in {c["name"] for _, cards in groups for c in cards}:
+        abort(400, description="Send a card name and starred=0 or 1.")
+    try:
+        home_cards.set_starred(name, wanted == "1", default=_default_pins(groups))
+    except home_cards.HomeCardError as exc:
+        flash(str(exc), "error")
+    else:
+        _publish_site_chrome_quietly()  # the bar on other sites follows at once
+    return redirect("/home", code=303)
 
 
 def _schedule_clockwork_web_refresh() -> tuple[bool, str]:
