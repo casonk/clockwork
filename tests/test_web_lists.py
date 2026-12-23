@@ -3211,3 +3211,34 @@ def test_orphan_mover_skips_bad_dirs_and_reports_a_failed_move(tmp_path, monkeyp
 def test_show_folder_title_splits_year():
     assert web_app._show_folder_title("Joe Pickett (2021)") == ("Joe Pickett", 2021)
     assert web_app._show_folder_title("No Year") == ("No Year", None)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "",  # nothing to match on
+        "Arrival (2016)",  # already watched
+        "Dune (2021)",  # the list names another year
+        "Heat (1995)",  # not listed
+    ],
+)
+def test_library_playback_leaves_the_list_alone_when_no_open_movie_matches(list_files, title):
+    listed = {
+        "categories": [
+            {
+                "name": "Movies",
+                "items": [
+                    {"title": "Arrival", "watched": True},
+                    {"title": "Dune", "year": "1984", "watched": False},
+                ],
+            },
+            # A series sharing a film's name is never completed by watching the film.
+            {"name": "TV Shows", "items": [{"title": "Heat", "watched": False}]},
+        ]
+    }
+    list_files["WATCH_LIST_FILE"].write_text(json.dumps(listed))
+
+    web_app._complete_watched_movie({"kind": "movie", "title": title})
+
+    assert json.loads(list_files["WATCH_LIST_FILE"].read_text()) == listed
+    assert not list_files["WATCH_LIST_HISTORY_FILE"].exists()
