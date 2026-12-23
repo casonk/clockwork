@@ -4,8 +4,8 @@ This is the same schema and the same validation as ``tradility.order_templates``
 application, and by default the same file, so a template saved on either page shows on the other.
 It is a copy only because Clockwork cannot import that package; it goes when the legacy page does.
 
-A template is data only: a side, hours, duration and a list of rungs (a quantity and how far from
-the live price). Placing one always goes through the trader service, which expands it from its own
+A template is data only: a side, hours, duration and a list of rungs (a quantity or a dollar amount,
+and how far from the live price). Placing one always goes through the trader service, which expands it from its own
 live price and applies the trading policy, so nothing stored here can widen what may be traded.
 """
 
@@ -108,10 +108,14 @@ def clean(raw: Any) -> dict[str, Any]:
                 raise ValueError(f"every rung of a {side} template is a {side}")
             else:
                 rung_side = side
-            quantity = _finite(rung.get("quantity"), "quantity")
+            # a rung is sized in shares (or coins) or in dollars, never both
+            sized = "dollars" if rung.get("dollars") is not None else "quantity"
+            if sized == "dollars" and rung.get("quantity") is not None:
+                raise ValueError("give a quantity or a dollar amount, not both")
+            quantity = _finite(rung.get(sized), sized)
             offset = _finite(rung.get("offset_pct"), "offset_pct")
             if not 0 < quantity <= MAX_QUANTITY:
-                raise ValueError("quantity must be positive")
+                raise ValueError(f"{sized} must be positive")
             if abs(offset) > MAX_OFFSET_PCT:
                 raise ValueError(f"offset_pct must be within {MAX_OFFSET_PCT}%")
             if (rung_side == "buy" and offset > 0) or (rung_side == "sell" and offset < 0):
@@ -122,7 +126,7 @@ def clean(raw: Any) -> dict[str, Any]:
             raise ValueError(f"rung {i}: {exc}") from exc
         cleaned.append(
             {
-                "quantity": quantity,
+                sized: quantity,
                 "offset_pct": offset,
                 **({"side": rung_side} if side == "both" else {}),
             }

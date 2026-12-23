@@ -443,6 +443,10 @@ def _protect_state_changing_requests() -> None:
         return
     if _has_valid_csrf_token():
         return
+    # Tradility's routes can move money. As in the standalone application, they need the token
+    # itself; a same-origin Origin, Referer or fetch-metadata header is not enough.
+    if request.path.startswith("/api/tradility-"):
+        abort(403, description="Missing or invalid CSRF token.")
     source = request.headers.get("Origin") or request.headers.get("Referer")
     if source and any(same_origin_host(source, host) for host in _request_host_candidates()):
         return

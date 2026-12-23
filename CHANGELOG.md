@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `/to-tradility` has Tradility's current page: the new indicators, session VWAP, the read-only option chain,
+  replacing an open Schwab order, dollar-sized ladder rungs and cancelling a whole ladder. Clockwork forwards the
+  new reads and `batch/cancel` to the trader service, which still enforces the policy and the typed phrase.
+- Every state-changing `/api/tradility-*` request now needs the CSRF token, as in the standalone application; a
+  same-origin header alone is refused.
+
 - Playlists can be copied between Spotify and YouTube: matches are found by name and shown in a preview, and
   only the ones you pick are added.
 
