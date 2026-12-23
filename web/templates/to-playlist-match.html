@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Match {{ cfg.title }} copy - Clockwork</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background:var(--bg); color:var(--text); font-family: var(--font); font-size: var(--font-size); line-height:1.55; min-height:100vh; }
+    main { max-width: 900px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+    h1 { font-size: 18px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .bar .grow { flex:1; }
+    .tabs { display:flex; gap:6px; flex-wrap:wrap; }
+    .tabs a, .btn { color:var(--text); text-decoration:none; border:1px solid var(--border); border-radius:99px; padding:3px 12px; font-size:13px; background:transparent; }
+    .tabs a[aria-current="page"] { border-color:var(--accent); color:var(--accent); }
+    .btn:hover, .tabs a:hover { border-color:var(--accent); }
+    section { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:6px 16px; }
+    .row { display:flex; gap:10px; align-items:baseline; padding:8px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 50%, transparent); flex-wrap:wrap; }
+    .row:last-child { border-bottom:none; }
+    .row a.title { color:var(--text); text-decoration:none; font-weight:600; flex:1; min-width:200px; overflow-wrap:anywhere; }
+    .row a.title:hover { color:var(--accent); text-decoration:underline; }
+    .tag { font-size:11px; padding:1px 8px; border-radius:99px; border:1px solid var(--border); color:var(--muted); white-space:nowrap; }
+    .tag.in { border-color:var(--green); color:var(--green); }
+    .tag.done { border-color:var(--accent); color:var(--accent); }
+    .error { border-color:var(--red); color:var(--red); padding:12px 16px; }
+    .empty { padding:14px 0; color:var(--muted); }
+    .copybar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 0; }
+    .copybar .grow { flex:1; }
+    .copybar select, .copybar input[type=text] { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; max-width:220px; }
+    .copybar [hidden] { display:none; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .row input[type=checkbox] { accent-color:var(--accent); }
+    .flashes { display:grid; gap:6px; }
+    .flash { padding:8px 12px; border-radius:7px; font-size:12px; border:1px solid var(--border); }
+    .flash.success { color:var(--green); border-color:var(--green); }
+    .flash.error { color:var(--red); border-color:var(--red); }
+    h2 { font-size:13px; color:var(--muted); font-weight:600; margin-bottom:6px; }
+    .layout { display:grid; grid-template-columns:260px 1fr; gap:14px; align-items:start; }
+    .content { display:grid; gap:10px; min-width:0; }
+    .plist { padding:4px 6px; max-height:70vh; overflow:auto; }
+    .pl { display:flex; flex-direction:column; padding:6px 8px; border-radius:6px; text-decoration:none; color:var(--text); }
+    .pl:hover { background:color-mix(in srgb, var(--accent) 10%, transparent); }
+    .pl.current { background:color-mix(in srgb, var(--accent) 18%, transparent); }
+    .pl-name { overflow-wrap:anywhere; }
+    .playlist-group + .playlist-group { border-top:1px solid var(--border); margin-top:8px; padding-top:8px; }
+    .matches { display:grid; gap:4px; width:100%; padding-left:28px; }
+    .matches a { color:var(--accent); font-size:12px; overflow-wrap:anywhere; }
+    @media (max-width: 720px) { .layout { grid-template-columns:1fr; } .plist { max-height:240px; } }
+    fieldset.match-row { border-width:0 0 1px; }
+    .match-row { padding:8px 0; border-bottom:1px solid var(--border); display:grid; gap:4px; }
+    .match-row:last-child { border-bottom:none; }
+    .match-row label { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; overflow-wrap:anywhere; }
+  </style>
+  {% include "_theme_head.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='site-nav.css') }}">
+</head>
+<body>
+{% include "_site_nav.html" %}
+<main>
+  <div class="bar">
+    <h1>Match on {{ dst.label }}</h1>
+    <span class="grow"></span>
+    <a class="btn" href="{{ back_url }}">← Cancel</a>
+  </div>
+  <p class="small muted">From <strong>{{ source.title }}</strong> to {{ 'a new playlist' if is_new else 'the playlist' }} <strong>{{ dest_name }}</strong>.
+    Matches are found by name and may be wrong. Every item starts on Skip; nothing is added until you press Add.</p>
+  {% if total > rows|length %}<p class="small muted">To spare the search quota, only the first {{ rows|length }} of {{ total }} items are here. Select items on the playlist to match others.</p>{% endif %}
+  {% if failure %}<section class="error">Searching stopped: {{ failure }}</section>{% endif %}
+  <form method="post" action="/{{ cfg.page }}/playlist/copy/confirm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="preview" value="{{ preview }}">
+    <section>
+      {% for row in rows %}
+        {% set number = loop.index0 %}
+        <fieldset class="match-row">
+          <legend class="title">{{ row.entry.title }}</legend>
+          {% for m in row.matches %}
+            <label><input type="radio" name="pick_{{ number }}" value="{{ m.match[1] }}">
+              <span>{{ m.title }}{% if m.sub %} · {{ m.sub }}{% endif %}</span>
+              {% if m.close %}<span class="tag in">close match</span>{% endif %}
+              <a class="small" href="{{ m.url }}" target="_blank" rel="noopener noreferrer">Open ↗</a></label>
+          {% else %}
+            <span class="small muted">{{ 'No match found' if row.searched else 'Not searched' }}</span>
+          {% endfor %}
+          <label><input type="radio" name="pick_{{ number }}" value="" checked> <span class="muted">Skip</span></label>
+        </fieldset>
+      {% endfor %}
+    </section>
+    <div class="copybar"><span class="grow"></span><button class="btn" type="submit">Add the chosen matches</button></div>
+  </form>
+</main>
+</body>
+</html>

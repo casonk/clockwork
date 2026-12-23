@@ -827,3 +827,88 @@ def test_library_page_offers_did_you_mean_buttons_that_only_fill_the_search(clie
     # A click copies the title into the search box and searches; it does not navigate.
     assert "form.elements.q.value = s.title;" in html
     assert 'button.type = "button";' in html
+
+
+EPISODE = "/shows/Breaking Bad (2008)/Season 01/Breaking_Bad_S01E01_1080p.mkv"
+
+
+@pytest.mark.parametrize(
+    ("rel", "fps", "source_rate", "state", "flashed"),
+    [
+        ("/shows/nope.mkv", 60, 24.0, None, None),
+        (EPISODE, 60, 60.0, None, "no use for a 60 fps version"),
+        (EPISODE, 60, 24.0, "ready", "already available in the quality menu"),
+        (EPISODE, 60, 24.0, "rendering", "is rendering now"),
+        (EPISODE, 60, 24.0, "none", "is not installed"),
+    ],
+)
+def test_a_frame_rate_request_that_cannot_be_queued_says_why(
+    client, library, probed, ai_files, tmp_path, monkeypatch, rel, fps, source_rate, state, flashed
+):
+    info = probed.probe_media(library / EPISODE.lstrip("/"))
+    monkeypatch.setattr(probed, "probe_media", lambda _path: replace(info, frame_rate=source_rate))
+    monkeypatch.setattr(pages.upscale, "MODEL_DIR", tmp_path / "no-models")
+    monkeypatch.setattr(pages, "_start_upscale_service", lambda: pytest.fail("must not start"))
+    if state:
+        monkeypatch.setattr(
+            pages.upscale,
+            "frame_state",
+            lambda *a, **k: {"fps": 60, "label": "60 fps", "variant": "60fps", "state": state},
+        )
+
+    response = client.post(
+        f"/library/play{rel}/framerate/{fps}", data={"csrf_token": _csrf(client)}
+    )
+
+    assert pages.upscale.load_priority() == []
+    if flashed is None:
+        assert response.status_code == 404
+        return
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert flashed in session["_flashes"][-1][1]
+
+
+def test_a_partial_frame_rate_render_shows_how_far_it_got_and_how_long_is_left(
+    library, probed, tmp_path, monkeypatch
+):
+    upscale = pages.upscale
+    source = library / EPISODE.lstrip("/")
+    info = {"source": str(source), "height": 1080}
+    media = replace(probed.probe_media(source), frame_rate=24.0)
+    directory = upscale.chunk_dir(upscale.variant_path(library, source, "60fps"))
+    _touch(directory / upscale.CONCAT_LIST)
+    monkeypatch.setattr(pages, "_root", lambda: library)
+    monkeypatch.setattr(
+        upscale,
+        "frame_state",
+        lambda _root, _source, _height, fps, **_: (
+            {"fps": fps, "variant": "60fps", "state": "rendering", "eta_seconds": 150}
+            if fps == 60
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        pages.streaming, "probe_partial", lambda _listing: replace(media, duration=75)
+    )
+
+    (state,) = pages._smooth_states(info, media, {})
+
+    assert (state["partial_clock"], state["eta"]) == (pages._clock(75), "2 min")
+
+
+def test_no_height_or_no_catalog_means_no_frame_rate_offer_or_advice(library, probed, monkeypatch):
+    source = library / EPISODE.lstrip("/")
+    media = replace(probed.probe_media(source), height=0)
+    assert pages._smooth_states({"source": str(source), "height": None}, media, {}) == []
+    monkeypatch.setattr(pages, "_catalog", lambda: None)
+    assert pages._title_advice({"source": str(source)}) is None
+
+
+def test_the_manage_page_reports_a_stalled_upscaler(client, ai_files, monkeypatch):
+    assert "not making progress" not in client.get("/library/manage").get_data(as_text=True)
+    monkeypatch.setattr(
+        ai_files, "stall_note", lambda: {"attempts": 40, "since": 0.0, "title": "Seven"}
+    )
+    html = client.get("/library/manage").get_data(as_text=True)
+    assert "not making progress" in html and "40 attempts" in html and "Seven" in html

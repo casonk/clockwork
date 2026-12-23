@@ -45,6 +45,11 @@
       {% if st.scratch_free_gb is defined %} · NVMe scratch {{ st.scratch_free_gb }} GB free, stops below {{ st.scratch_min_free_gb|int }} GB{% endif %}
     </span>
   </div>
+  {% if ai.stall %}
+    <p class="small" style="margin-top:8px" role="alert"><span class="badge warn">stalled</span>
+      The upscaler is not making progress: {{ ai.stall.attempts }} attempts since {{ ai.stall.since_text }} saved nothing
+      (last: {{ ai.stall.title }}). See <code>journalctl --user -u clockwork-upscale</code>.</p>
+  {% endif %}
   {% if st.state == "rendering" %}
     <p style="margin-top:8px"><b>{{ st.title }}</b> <span class="muted small">{{ st.file }}</span></p>
     <p class="small muted">

@@ -431,16 +431,21 @@ See `config/youtube.env.example` for the complete environment template.
 
 `web/providers.py` is the one place that knows about outside services. Each service is a
 `Provider` subclass in `REGISTRY` that declares its `capabilities`: `link` (parse a pasted URL
-into item fields), `browse` (list an account's playlists and their entries) and `write` (create
-playlists and add entries). The list pages, the playlist browser and the copy flow only use that
+into item fields), `browse` (list an account's playlists and their entries), `write` (create
+playlists and add entries) and `search` (find candidates by name). The list pages, the playlist browser and the copy flow only use that
 interface, so a new service is one subclass plus its item fields in `_simple_list_config`.
 
 | Provider | Pages | Capabilities | Status |
 |---|---|---|---|
-| Spotify | To Listen | link, browse, write | live; browser separates owned and followed playlists, with opt-in YouTube match suggestions |
-| YouTube | To Watch, To Listen | link, browse, write | live |
+| Spotify | To Listen | link, browse, write, search | live, with search; browser separates owned and followed playlists, with opt-in YouTube match suggestions |
+| YouTube | To Watch, To Listen | link, browse, write, search | live |
 | Apple Music | To Listen | link | links only: playlist sync needs a MusicKit developer token (Apple Developer Program) and a user token |
 | Apple TV | To Watch | link | links only: Apple publishes no watchlist or Up Next API, so nothing can sync |
+
+The playlist browser can copy to the other service (Spotify and YouTube, on To Listen). Such a
+copy searches by name and shows up to three candidates for each of the first 20 items (a YouTube
+search costs 100 of the 10,000 daily quota units). Every item starts on **Skip**, and only the
+candidates you pick are added.
 
 A link-only provider needs no credentials: its 🍎 link and "Link <service>" form appear on the
 item automatically, and it is saved through `POST /<page>/link-provider/<provider id>`.
@@ -512,6 +517,9 @@ starting new renders when free space on the library disk would fall below
 `CLOCKWORK_UPSCALE_MIN_FREE_GB` (default 1000) and rechecks hourly; failures
 are listed in `config/media-library-upscale-failed.json` and skipped.
 
+If five or more render attempts in a row save nothing over six hours or longer, the upscaler logs a
+warning and **Library → Manage** shows it as stalled. Any attempt that saves a chunk clears it.
+
 Rendering is chunked. One decoder streams the whole video, and the output is
 encoded in chunks of whole 6-second streaming segments, each sized for about
 `CLOCKWORK_UPSCALE_CHUNK_WORK_SECONDS` (60) of GPU work. New chunks and their
@@ -528,7 +536,9 @@ new ones start. While a render is in progress, the player already offers the
 finished part ("✨ AI 4K (rendering: first 25:00)"); reload later for more.
 The finished chunks are read from scratch while the joined `.part` file and
 final atomic rename stay on the HDD beside the destination. Audio is encoded
-once from the source, because encoding it per chunk would add up to drift.
+once from the source, because encoding it per chunk would add up to drift. Frames are written to the encoder from their own thread,
+so the next one is made meanwhile, and each render ends with a journal line giving its frames and how
+much of its elapsed time was spent cooling.
 
 The worker is throttled so it does not run the machine hot or loud: it works
 only `CLOCKWORK_UPSCALE_DUTY` of the time (default 0.35, never above

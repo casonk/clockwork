@@ -215,3 +215,25 @@ def test_next_cron_occurrence_matches_weekday_or_day_of_month_rule():
 
     assert next_run is not None
     assert next_run.isoformat() == "2026-04-02T08:00:00-04:00"
+
+
+def test_local_time_zone_falls_back_to_utc_when_nothing_names_one(monkeypatch):
+    class NoZone:
+        @staticmethod
+        def now():
+            return NoZone()
+
+        def astimezone(self):
+            return NoZone()
+
+        tzinfo = None
+
+    monkeypatch.delenv("TZ", raising=False)
+    monkeypatch.setattr(status_helpers, "_timezone_name_from_localtime", lambda: "")
+    monkeypatch.setattr(status_helpers, "_timezone_name_from_file", lambda _path: "Not/AZone")
+    monkeypatch.setattr(status_helpers, "datetime", NoZone)
+    status_helpers._local_tzinfo.cache_clear()
+    try:
+        assert status_helpers._local_tzinfo() is UTC
+    finally:
+        status_helpers._local_tzinfo.cache_clear()

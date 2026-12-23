@@ -1560,3 +1560,86 @@ def test_usable_retry_delays_start_the_worker(tmp_path, value, delays):
     result = _start_worker_with_retry_delays(tmp_path, value)
     assert result.returncode == 0, result.stderr
     assert f"started {delays}" in result.stdout
+
+
+def test_a_stall_needs_both_repeated_attempts_and_time_without_a_new_chunk(tmp_path, capsys):
+    path = tmp_path / "stall.json"
+    for attempt in range(upscale.STALL_ATTEMPTS):
+        upscale.note_attempt(False, "Seven", now=1000.0 + attempt, path=path)
+    # Many quick attempts alone are a busy evening, not a stall.
+    assert upscale.stall_note(now=1100.0, path=path) is None
+    later = 1000.0 + upscale.STALL_SECONDS
+    assert upscale.stall_note(now=later, path=path) == {
+        "attempts": upscale.STALL_ATTEMPTS,
+        "since": 1000.0,
+        "title": "Seven",
+    }
+
+    upscale.note_attempt(False, "Heat", now=later, path=path)
+    upscale.note_attempt(False, "Heat", now=later + 1, path=path)
+    assert capsys.readouterr().err.count("no render has saved anything") == 1
+
+    upscale.note_attempt(True, "Heat", now=later + 2, path=path)
+    assert upscale.stall_note(now=later + upscale.STALL_SECONDS, path=path) is None
+
+
+def test_one_long_wait_is_not_a_stall(tmp_path):
+    path = tmp_path / "stall.json"
+    upscale.note_attempt(False, "Seven", now=0.0, path=path)
+    assert upscale.stall_note(now=upscale.STALL_SECONDS * 2, path=path) is None
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"attempts": "x", "since": 1}'])
+def test_an_unreadable_stall_record_is_no_stall(tmp_path, content):
+    path = tmp_path / "stall.json"
+    path.write_text(content)
+    assert upscale.stall_note(now=1e12, path=path) is None
+    upscale.note_attempt(False, "Seven", now=5.0, path=path)
+    assert json.loads(path.read_text())["attempts"] == 1
+
+
+@pytest.mark.parametrize(("saves", "attempts"), [(False, 2), (True, 0)])
+def test_the_run_loop_counts_attempts_that_save_nothing(tmp_path, monkeypatch, saves, attempts):
+    root, conn = _catalog(tmp_path)
+    conn.close()
+    kept, made = [0], []
+    for name, value in (
+        ("has_room", True), ("has_scratch_room", True), ("wait_while_playing", False),
+        ("wait_while_paused", False), ("cleanup_scratch", 0),
+    ):  # fmt: skip
+        monkeypatch.setattr(upscale, name, lambda *_a, _v=value, **_k: _v)
+    monkeypatch.setattr(upscale, "write_status", lambda *_a, **_k: None)
+    monkeypatch.setattr(upscale, "saved_chunks", lambda _output: kept[0])
+    monkeypatch.setattr(upscale, "pause_after_requeue", lambda *_a: None)
+
+    def run_render(*_args):
+        made.append(1)
+        kept[0] += saves
+        if len(made) == 2:
+            signal.raise_signal(signal.SIGTERM)
+        return ecu.REQUEUED
+
+    monkeypatch.setattr(upscale.ecu, "run_render", run_render)
+    old_term, old_int = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        assert upscale.run(root, tmp_path / "lib.sqlite", 0) == 0
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+
+    record = upscale.STALL_FILE
+    assert (json.loads(record.read_text())["attempts"] if record.exists() else 0) == attempts
+
+
+def test_the_time_spent_cooling_is_totalled():
+    clock = FakeClock()
+    heat = iter([90.0, 90.0, 50.0])
+    throttle = upscale.Throttle(
+        max_gpu=80,
+        gpu=lambda: next(heat),
+        cpu=lambda: None,
+        sleep=clock.sleep,
+        clock=clock.clock,
+    )
+    assert throttle.guard() == 30.0
+    assert throttle.cooled_s == 30.0

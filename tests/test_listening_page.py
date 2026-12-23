@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
@@ -202,3 +203,19 @@ def test_the_api_returns_the_document(client):
 
 def test_the_page_is_in_the_media_menu(client):
     assert "/listening" in client.get("/listening").get_data(as_text=True)
+
+
+def test_custom_stats_are_read_from_the_tracker_history_within_the_dates(tmp_path, monkeypatch):
+    db = tmp_path / "plays.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE plays (played_at, uri, kind, name, artist, album, duration_ms, ms_played)"
+        )
+        conn.executemany(
+            "INSERT INTO plays VALUES (?, 'u', 'track', 'Song', 'Band', 'LP', 1800000, ?)",
+            [("2026-10-10T12:00:00Z", None), ("2026-12-10T12:00:00Z", 1800000)],
+        )
+    monkeypatch.setattr(web_app, "LISTENING_DB_FILE", db)
+    day = web_app.datetime.date(2026, 10, 10)
+    stats = web_app._listening_custom_stats(day, day)
+    assert (stats["plays"], stats["hours"]) == (1, 0.5)

@@ -10,3 +10,7 @@ coverage:
         informational: true
 comment:
   layout: "condensed_header, diff, files"
+# Vendored model code: CI has no PyTorch, so tests/test_rife_network.py is skipped there.
+ignore:
+  - "web/rife/ifnet_v4_25.py"
+  - "web/rife/warplayer.py"

@@ -42,6 +42,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -77,6 +78,11 @@ STATUS_FILE = Path(
         Path.home() / ".cache" / "clockwork" / "upscale-status.json",
     )
 )
+# Render attempts in a row that saved nothing; with enough of them over enough time the
+# upscaler is reported as stalled. A single busy evening or one long pause is neither.
+STALL_FILE = STATUS_FILE.with_name("upscale-stall.json")
+STALL_ATTEMPTS = 5
+STALL_SECONDS = 6 * 3600
 PAUSE_FILE = Path(
     os.environ.get(
         "CLOCKWORK_UPSCALE_PAUSE_FILE",
@@ -1029,6 +1035,54 @@ def write_status(status: dict[str, Any], path: Path = STATUS_FILE) -> None:
     tmp.replace(path)
 
 
+def _load_stall(path: Path) -> dict[str, Any]:
+    try:
+        entry = json.loads(path.read_text())
+        return {
+            "attempts": int(entry["attempts"]),
+            "since": float(entry["since"]),
+            "title": str(entry.get("title", "")),
+            "reported": bool(entry.get("reported")),
+        }
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def stall_note(now: float | None = None, path: Path | None = None) -> dict[str, Any] | None:
+    """What to report when render attempts have saved nothing for too long, else None."""
+    entry = _load_stall(path or STALL_FILE)
+    now = time.time() if now is None else now
+    if not entry or entry["attempts"] < STALL_ATTEMPTS or now - entry["since"] < STALL_SECONDS:
+        return None
+    return {key: entry[key] for key in ("attempts", "since", "title")}
+
+
+def note_attempt(
+    progressed: bool, title: str, now: float | None = None, path: Path | None = None
+) -> None:
+    """Count a render attempt that saved nothing; one that saved something clears the count."""
+    path = path or STALL_FILE
+    now = time.time() if now is None else now
+    try:
+        if progressed:
+            path.unlink(missing_ok=True)
+            return
+        entry = _load_stall(path) or {"attempts": 0, "since": now, "reported": False}
+        entry.update(attempts=entry["attempts"] + 1, title=title)
+        stalled = entry["attempts"] >= STALL_ATTEMPTS and now - entry["since"] >= STALL_SECONDS
+        if stalled and not entry["reported"]:
+            entry["reported"] = True
+            print(
+                f"warning: no render has saved anything in {entry['attempts']} attempts over "
+                f"{(now - entry['since']) / 3600:.0f} h (last: {title})",
+                file=sys.stderr,
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(path, entry)
+    except OSError as exc:
+        print(f"could not record render progress: {exc}", file=sys.stderr)
+
+
 def load_failed(path: Path | None = None) -> dict[str, str]:
     try:
         path = path or FAILED_FILE
@@ -1580,6 +1634,7 @@ class Throttle:
         self.stopped = stopped
         self.last_check = float("-inf")
         self.cooling = False
+        self.cooled_s = 0.0  # all time spent paused for temperature
         self.temps: dict[str, float | None] = {}
         self.on_cooling: Callable[[dict[str, float | None]], None] = lambda _temps: None
 
@@ -1631,6 +1686,7 @@ class Throttle:
             self.sleep(30)
         self.cooling = False
         self.last_check = self.clock()
+        self.cooled_s += self.clock() - began
         return self.clock() - began
 
     def after_batch(self, worked_seconds: float) -> None:
@@ -1655,6 +1711,50 @@ def link_output(stored: Path, output: Path, source: Path) -> None:
     pointer.unlink(missing_ok=True)
     pointer.symlink_to(stored)
     pointer.replace(output)
+
+
+# Finished frames that may wait for the encoder; a 4K frame is about 25 MB.
+WRITE_AHEAD_FRAMES = 4
+
+
+class FrameWriter:
+    """Writes to the encoder from its own thread, so the next frame is made meanwhile."""
+
+    def __init__(self, write: Callable[[Any], Any], depth: int = WRITE_AHEAD_FRAMES) -> None:
+        self._write = write
+        self._queue: queue.Queue = queue.Queue(maxsize=depth)
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._drain, daemon=True)
+        self._thread.start()
+
+    def _drain(self) -> None:
+        while (data := self._queue.get()) is not None:
+            if self._error is not None:
+                continue  # keep taking frames so the producer never blocks
+            try:
+                self._write(data)
+            except BaseException as exc:  # noqa: BLE001 - raised again in the producer
+                self._error = exc
+
+    def _check(self) -> None:
+        if self._error is not None:
+            raise self._error
+
+    def write(self, data: Any) -> None:
+        """Queue ``data``; raises what an earlier write raised."""
+        self._check()
+        self._queue.put(data)
+
+    def stop(self) -> None:
+        """Let the thread finish what is queued and end."""
+        if self._thread.is_alive():
+            self._queue.put(None)
+            self._thread.join()
+
+    def close(self) -> None:
+        """Wait until everything queued is written; raises if any of it could not be."""
+        self.stop()
+        self._check()
 
 
 class Renderer:
@@ -1740,6 +1840,7 @@ class Renderer:
             return
         done = sum(chunk["frames"] for chunk in manifest["chunks"])
         resumed, started = done, time.time()
+        cooled_before = getattr(self.throttle, "cooled_s", 0.0)
         frame_bytes = width * height * 3
         tail = manifest["chunks"][-1].get("tail") if manifest["chunks"] else None
         consumed = interpolate.position(done, source_rate, rate)[0] if job.fps else done
@@ -1829,6 +1930,12 @@ class Renderer:
                 link_output(final, job.output, job.source)
             remove_chunk_dir(directory, self.work_root)
         finally:
+            if done > resumed:
+                cooled = getattr(self.throttle, "cooled_s", 0.0) - cooled_before
+                print(
+                    f"{job.source.name}: {done - resumed} frames, cooling {cooled:.0f} s of "
+                    f"{time.time() - started:.0f} s"
+                )
             if decoder.poll() is None:
                 decoder.kill()
 
@@ -1883,7 +1990,7 @@ class Renderer:
         net = self.model(job.model)
         tail: list[str] = []
 
-        def feed(encoder: subprocess.Popen) -> tuple[int, float]:
+        def feed(writer: FrameWriter) -> tuple[int, float]:
             got, worked = 0, 0.0
             with torch.inference_mode():
                 while got < want and not self.stopping:
@@ -1907,7 +2014,7 @@ class Renderer:
                             y.float(), size=(out_h, out_w), mode="bicubic", antialias=True
                         ).clamp_(0, 1)
                     out = y.mul(255).round_().to(torch.uint8).permute(0, 2, 3, 1).contiguous()
-                    encoder.stdin.write(out.cpu().numpy().tobytes())
+                    writer.write(out.cpu().numpy().tobytes())
                     got += count
                     progress(got)
                     cooled = self.throttle.guard()
@@ -1952,7 +2059,7 @@ class Renderer:
             out = out.mul(255).round_().to(torch.uint8).permute(0, 2, 3, 1).contiguous()
             return out.cpu().numpy().data  # written straight from the array, without a copy
 
-        def feed(encoder: subprocess.Popen) -> tuple[int, float]:
+        def feed(writer: FrameWriter) -> tuple[int, float]:
             got, worked = 0, 0.0
             with torch.inference_mode():
                 while got < want and not self.stopping:
@@ -1960,7 +2067,7 @@ class Renderer:
                     data = frame(first + got)
                     if data is None:
                         break
-                    encoder.stdin.write(data)
+                    writer.write(data)
                     got += 1
                     progress(got)
                     cooled = self.throttle.guard()
@@ -1975,8 +2082,10 @@ class Renderer:
         """Run one chunk's encoder around ``feed``, which writes frames to it."""
         partial = path.with_name(path.name + ".part")
         encoder = subprocess.Popen(chunk_command(partial, *out_size, rate), stdin=subprocess.PIPE)
+        writer = FrameWriter(encoder.stdin.write)
         try:
-            got, worked = feed(encoder)
+            got, worked = feed(writer)
+            writer.close()
             encoder.stdin.close()
             if self.stopping:
                 raise InterruptedError("stopped")
@@ -1986,8 +2095,10 @@ class Renderer:
                 partial.replace(path)
             return got, worked
         finally:
+            # Killing first releases a writer blocked on a full pipe.
             if encoder.poll() is None:
                 encoder.kill()
+            writer.stop()
             partial.unlink(missing_ok=True)
 
 
@@ -2492,6 +2603,7 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
         base["scratch_free_gb"] = round(free_bytes(existing_ancestor(WORK_DIR)) / 1024**3)
         base["scratch_min_free_gb"] = WORK_MIN_FREE_GB
         if not jobs:
+            STALL_FILE.unlink(missing_ok=True)  # nothing waits, so nothing is stuck
             write_status({**base, "state": "done"})
             if once:
                 return 0
@@ -2527,8 +2639,11 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             waited = time.time() - waiting_since.setdefault(job.key, time.time())
             along = {"watched": True} if watched else {}
             result = ecu.run_render(priority, root, db, min_free_gb, job.key, waited, **along)
-            if result == 0 or saved_chunks(job.output) > kept:
+            saved = saved_chunks(job.output) > kept
+            if result == 0 or saved:
                 waiting_since.pop(job.key, None)
+            # A finished render has no chunks left; its output is the progress.
+            note_attempt(saved or job.output.exists(), job.title)
             if result == ecu.REQUEUED:
                 if once:
                     break

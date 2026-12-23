@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 import pytest
 
@@ -188,3 +191,42 @@ def test_the_viewer_page_and_the_sort_control_render(client) -> None:
 
 def test_the_viewer_names_a_locally_saved_body(client) -> None:
     assert b"Full message, saved locally" in client.get("/search/item?source=mail&id=1").data
+
+
+def test_a_second_search_gives_up_while_one_holds_the_index(client, monkeypatch) -> None:
+    class Held:
+        def acquire(self, timeout):
+            return False
+
+    monkeypatch.setattr(semantic_search, "_ONE_AT_A_TIME", Held())
+    monkeypatch.setattr(
+        semantic_search.subprocess, "run", lambda *a, **k: pytest.fail("must not run")
+    )
+    reply = client.get("/api/search?q=milk")
+    assert reply.status_code == 503 and "another search" in reply.get_json()["error"]
+
+
+def test_a_command_that_cannot_start_is_reported_and_frees_the_lock(client, monkeypatch) -> None:
+    def broken(*a, **k):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(semantic_search.subprocess, "run", broken)
+    # Twice: the second call would hang or answer 503 if the first had kept the lock.
+    for _ in range(2):
+        reply = client.get("/api/search?q=milk")
+        assert reply.status_code == 502 and "could not be run" in reply.get_json()["error"]
+
+
+@pytest.mark.parametrize("name", ["app.py", "semantic_search.py"])
+def test_the_web_modules_import_when_run_from_the_web_directory(monkeypatch, name) -> None:
+    """``python web/app.py`` (how the service starts) has no ``web`` package to import from."""
+    web_dir = Path(web_app.__file__).parent
+    monkeypatch.setitem(sys.modules, "web", None)
+    monkeypatch.syspath_prepend(str(web_dir))
+    monkeypatch.setenv("CLOCKWORK_WEB_AUTOGENERATE_CRON", "0")
+    spec = spec_from_file_location(f"flat_{name.removesuffix('.py')}", web_dir / name)
+    module = module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    found = module.semantic_search if name == "app.py" else module
+    assert found.integrations.__name__ == "integrations"

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Playlists can be copied between Spotify and YouTube: matches are found by name and shown in a preview, and
+  only the ones you pick are added.
+
+- Upscale and frame-rate renders write to the encoder from a separate thread, and log the time spent cooling.
+  The speed effect is not yet measured.
+
+- CI re-runs, twice at most, a run whose only failures are jobs GitHub never assigned a runner.
+
+- The AI upscaler reports a stall (journal warning and a notice on Library → Manage) when five or more render
+  attempts in a row save nothing over six hours or longer.
+
 - The phone top bar uses short names: Find for Search and Sys for System, beside Ops.
 - CI uploads the wheel and sdist (kept 14 days) when the packaged files change.
 

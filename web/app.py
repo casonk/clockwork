@@ -7869,10 +7869,16 @@ def simple_list_playlist(page):
     destinations: list[dict] = []
     if chosen is not None:
         for account in accounts:
-            if account.field != chosen.field or not account.provider.can(providers.WRITE):
+            cross = account.field != chosen.field
+            if not account.provider.can(providers.WRITE) or (
+                cross and not account.provider.can(providers.SEARCH)
+            ):
                 continue
             lists, error = _provider_playlists(account, key, False)
-            destinations.append({"provider": account, "playlists": lists or [], "error": error})
+            destinations.append(
+                {"provider": account, "playlists": lists or [], "error": error, "cross": cross}
+            )
+        destinations.sort(key=lambda d: d["cross"])  # the same service stays first
     return render_template(
         "to-playlist.html",
         cfg=cfg,
@@ -7886,10 +7892,11 @@ def simple_list_playlist(page):
 
 @app.post("/<page>/playlist/copy")
 def simple_list_playlist_copy(page):
-    """Copy chosen items, or a whole playlist, into another playlist (or a new one) of the same service.
+    """Copy chosen items, or a whole playlist, into another playlist (or a new one).
 
     Nothing is removed from the source. Items already in the destination are skipped, and only
-    ids that the source playlist really contains can be copied.
+    ids that the source playlist really contains can be copied. A copy to another service adds
+    nothing here: it shows candidates found by name, for ``/copy/confirm``.
     """
     key = _simple_list_key_from_page(page)
     if key not in {"watch", "listen"}:
@@ -7906,13 +7913,14 @@ def simple_list_playlist_copy(page):
     src = accounts.get(form.get("source", ""))
     dest_provider_id, _, dest_playlist = form.get("dest", "").partition("|")
     dst = accounts.get(dest_provider_id)
+    cross = src is not None and dst is not None and src.field != dst.field
     if (
         src is None
         or dst is None
-        or src.field != dst.field
         or not dst.provider.can(providers.WRITE)
+        or (cross and not dst.provider.can(providers.SEARCH))
     ):
-        flash("Pick a destination on the same service as the source playlist.", "error")
+        flash("Pick a destination from the list.", "error")
         return back(form.get("source", ""), form.get("playlist", ""))
     source_lists, error = _provider_playlists(src, key, False)
     source = next((p for p in source_lists or [] if p["id"] == form.get("playlist", "")), None)
@@ -7930,17 +7938,8 @@ def simple_list_playlist_copy(page):
         flash("Nothing selected to copy.", "error")
         return back(src.id, source["id"])
 
-    created = False
-    if dest_playlist == "new":
-        title = form.get("new_name", "").strip() or f"{source['title']} (copy)"
-        try:
-            dest_playlist = dst.provider.create_playlist(dst, key, title)
-        except (OSError, RuntimeError) as exc:
-            flash(f"Could not create the playlist: {exc}", "error")
-            return back(src.id, source["id"])
-        created = True
-        dest_name = title
-    else:
+    dest_name = ""
+    if dest_playlist != "new":
         dest_lists, error = _provider_playlists(dst, key, False)
         target = next((p for p in dest_lists or [] if p["id"] == dest_playlist), None)
         if target is None:
@@ -7950,10 +7949,45 @@ def simple_list_playlist_copy(page):
             flash("Pick a different playlist than the one you are copying from.", "error")
             return back(src.id, source["id"])
         dest_name = target["title"]
+    plan = {
+        "key": key,
+        "src": src.id,
+        "playlist": source["id"],
+        "dst": dst.id,
+        "dest": dest_playlist,
+        "dest_name": dest_name,
+        "new_name": form.get("new_name", "").strip() or f"{source['title']} (copy)",
+    }
+    if cross:
+        return _preview_cross_copy(plan, source, dst, entries)
+    return _finish_playlist_copy(cfg, plan, src, dst, entries)
+
+
+def _finish_playlist_copy(cfg, plan: dict, src, dst, entries: list[dict]):
+    """Add ``entries`` (destination ids) to the planned playlist, creating it if asked."""
+    key, dest_playlist = plan["key"], plan["dest"]
+    here = url_for("simple_list_playlist", page=cfg["page"])
+
+    def back(source: str, playlist: str):
+        query = urllib.parse.urlencode({"source": source, "playlist": playlist})
+        return redirect(f"{here}?{query}")
+
+    created = False
+    if dest_playlist == "new":
+        title = plan["new_name"]
+        try:
+            dest_playlist = dst.provider.create_playlist(dst, key, title)
+        except (OSError, RuntimeError) as exc:
+            flash(f"Could not create the playlist: {exc}", "error")
+            return back(src.id, plan["playlist"])
+        created = True
+        dest_name = title
+    else:
+        dest_name = plan["dest_name"]
         existing, error = _provider_entries(dst, key, dest_playlist, True)
         if error or existing is None:
             flash(f"Could not read {dest_name}: {error}", "error")
-            return back(src.id, source["id"])
+            return back(src.id, plan["playlist"])
         have = {e["match"] for e in existing}
         entries = [e for e in entries if e["match"] not in have]
     skipped_total = len(entries)
@@ -7963,7 +7997,7 @@ def simple_list_playlist_copy(page):
         cfg["history_file"],
         "copy-playlist",
         detail=(
-            f"{src.id}:{source['id']} -> {dst.id}:{dest_playlist}, added={added}, "
+            f"{src.id}:{plan['playlist']} -> {dst.id}:{dest_playlist}, added={added}, "
             f"created={created}, failed={len(problems)}"
         ),
     )
@@ -7984,6 +8018,83 @@ def simple_list_playlist_copy(page):
     if problems:
         flash(f"Stopped after {added} item(s): {'; '.join(problems)}", "error")
     return back(dst.id, dest_playlist)
+
+
+CROSS_COPY_LIMIT = 20  # items searched per preview: a YouTube search costs 100 quota units
+_CROSS_COPY_SECONDS = 1800.0
+# Previews waiting for approval: token -> (made at, plan). Each is used once.
+_CROSS_COPIES: dict[str, tuple[float, dict]] = {}
+
+
+def _preview_cross_copy(plan: dict, source: dict, dst, entries: list[dict]):
+    """Search the destination service for each item and show the candidates; adds nothing."""
+    rows: list[dict] = []
+    failure = ""
+    for entry in entries[:CROSS_COPY_LIMIT]:
+        query = providers.search_query(entry)
+        matches: list[dict] = []
+        if query and not failure:
+            found, failure = _playlist_cached(
+                f"search:{dst.id}:{query}",
+                False,
+                lambda query=query: dst.provider.search(dst, query),
+            )
+            matches = [dict(m, close=providers.is_close(query, m)) for m in found or []]
+        rows.append({"entry": entry, "matches": matches, "searched": bool(query and not failure)})
+    now = time.monotonic()
+    for token, (made, _plan) in list(_CROSS_COPIES.items()):
+        if now - made > _CROSS_COPY_SECONDS:
+            _CROSS_COPIES.pop(token, None)
+    token = secrets.token_urlsafe(16)
+    offered = [[m["match"][1] for m in row["matches"]] for row in rows]
+    _CROSS_COPIES[token] = (now, {**plan, "offered": offered})
+    cfg = _simple_list_config(plan["key"])
+    return render_template(
+        "to-playlist-match.html",
+        cfg=cfg,
+        source=source,
+        dst=dst,
+        dest_name=plan["dest_name"] or plan["new_name"],
+        is_new=plan["dest"] == "new",
+        rows=rows,
+        total=len(entries),
+        failure=failure,
+        preview=token,
+        back_url=url_for("simple_list_playlist", page=cfg["page"])
+        + "?"
+        + urllib.parse.urlencode({"source": plan["src"], "playlist": plan["playlist"]}),
+        csrf_token=_csrf_token(),
+    )
+
+
+@app.post("/<page>/playlist/copy/confirm")
+def simple_list_playlist_copy_confirm(page):
+    """Add only the candidates the user picked from a preview, each one that preview offered."""
+    key = _simple_list_key_from_page(page)
+    if key not in {"watch", "listen"}:
+        abort(404)
+    cfg = _simple_list_config(key)
+    made, plan = _CROSS_COPIES.pop(request.form.get("preview", ""), (0.0, None))
+    here = url_for("simple_list_playlist", page=cfg["page"])
+    if plan is None or plan["key"] != key or time.monotonic() - made > _CROSS_COPY_SECONDS:
+        flash("That preview has expired or was already used: start the copy again.", "error")
+        return redirect(here)
+    accounts = {a.id: a for a in _playlist_providers(key)}
+    src, dst = accounts.get(plan["src"]), accounts.get(plan["dst"])
+    if src is None or dst is None:
+        flash("That account is no longer connected.", "error")
+        return redirect(here)
+    picked: dict[str, None] = {}  # ordered, and one of each
+    for number, offered in enumerate(plan["offered"]):
+        choice = request.form.get(f"pick_{number}", "")
+        if choice in offered:
+            picked[choice] = None
+    if not picked:
+        flash("Nothing selected to copy.", "error")
+        query = urllib.parse.urlencode({"source": src.id, "playlist": plan["playlist"]})
+        return redirect(f"{here}?{query}")
+    entries = [{"match": (dst.field, choice)} for choice in picked]
+    return _finish_playlist_copy(cfg, plan, src, dst, entries)
 
 
 @app.post("/to-listen/sync-spotify")

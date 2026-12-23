@@ -74,3 +74,13 @@ def test_analysis_api_carries_classification_and_position_size(tmp_path, monkeyp
     assert record["held_quantity"] == 5
     assert "company_profile" not in record
     assert payload["benchmarks"]["market"]["symbol"] == "VTI"
+
+
+def test_a_generation_time_without_a_zone_is_read_as_utc(tmp_path, monkeypatch):
+    analysis = tmp_path / "analysis.json"
+    analysis.write_text(json.dumps({"generated_at": "2026-01-01T00:00:00", "tickers": []}))
+    monkeypatch.setattr(web_app, "TRADILITY_ANALYSIS_FILE", analysis)
+    monkeypatch.setattr(web_app, "HOLDINGS_AGGREGATE_FILE", tmp_path / "none.json")
+    monkeypatch.setattr(web_app, "_systemctl", lambda *a, **k: (3, "inactive"))
+    reply = web_app.app.test_client().get("/api/tradility-analysis")
+    assert reply.status_code == 200 and reply.get_json()["freshness"]["stale"] is True

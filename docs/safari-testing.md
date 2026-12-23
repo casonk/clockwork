@@ -59,4 +59,6 @@ announce itself to the web inspector; the tests raise that limit from Appium's 5
 (`webviewConnectTimeout`) because a loaded runner can take longer (27 s and 5.3 s were measured).
 A click that fails before the tap, as on a simulator that is still settling, is retried. The wait
 for the simulator to finish booting is raised from 120 s (`simulatorStartupTimeout`). If the job was
-never assigned a runner ("not acquired by Runner"), GitHub was short of macOS capacity: re-run it.
+never assigned a runner ("not acquired by Runner"), GitHub was short of macOS capacity.
+`.github/workflows/rerun-unassigned.yml` then re-runs the failed jobs by itself, twice at most, for
+`CI` and `Safari` runs whose only failures are of this kind; past that, re-run them by hand.

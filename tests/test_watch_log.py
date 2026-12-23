@@ -282,3 +282,20 @@ def test_the_player_watches_for_a_newer_build(client, library, monkeypatch):
     assert 'fetch("/api/build"' in html
     assert "window.location.reload()" in html  # only on the button: never automatically
     assert "setInterval(check" in html
+
+
+def test_a_view_is_kept_when_the_to_watch_update_fails(client, library, tmp_path, monkeypatch):
+    log = tmp_path / "w.jsonl"
+    monkeypatch.setenv("CLOCKWORK_WATCH_LOG_FILE", str(log))
+
+    def broken(_event):
+        raise OSError("disk full")
+
+    monkeypatch.setitem(web_app.app.config, "CLOCKWORK_WATCH_EVENT_HOOK", broken)
+    response = client.post(
+        "/library/play" + EP + "/watched",
+        json={"position": 1400, "duration": 1500},
+        headers={"X-CSRF-Token": _csrf(client)},
+    )
+    assert response.get_json() == {"logged": True}
+    assert len(watch_log.read(log)) == 1
