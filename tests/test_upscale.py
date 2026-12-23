@@ -174,6 +174,68 @@ def test_final_join_yields_to_playback():
     assert process.terminated
 
 
+def test_final_join_stops_normally_and_force_kills_after_a_timeout():
+    class Process:
+        returncode = None
+        terminated = False
+        killed = False
+        timeout_once = False
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated = True
+            if not self.timeout_once:
+                self.returncode = -15
+
+        def wait(self, timeout=None):
+            if timeout is not None and self.timeout_once:
+                self.timeout_once = False
+                raise subprocess.TimeoutExpired("ffmpeg", timeout)
+            return self.returncode
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
+    normal = Process()
+
+    def finish(_seconds):
+        normal.returncode = 0
+
+    assert (
+        upscale.run_join(
+            ["ffmpeg"], lambda: False, lambda: False, popen=lambda _command: normal, sleep=finish
+        )
+        == 0
+    )
+    assert not normal.terminated
+
+    stopped = Process()
+    with pytest.raises(InterruptedError, match="stopped"):
+        upscale.run_join(
+            ["ffmpeg"],
+            lambda: True,
+            lambda: False,
+            popen=lambda _command: stopped,
+            sleep=lambda _seconds: None,
+        )
+    assert stopped.terminated
+
+    stuck = Process()
+    stuck.timeout_once = True
+    with pytest.raises(InterruptedError, match="stopped"):
+        upscale.run_join(
+            ["ffmpeg"],
+            lambda: True,
+            lambda: False,
+            popen=lambda _command: stuck,
+            sleep=lambda _seconds: None,
+        )
+    assert stuck.terminated and stuck.killed and stuck.returncode == -9
+
+
 def test_decoder_seeks_roughly_and_keeps_source_timestamps():
     command = upscale.decode_command(Path("/in.mkv"), 42.5)
     assert command[command.index("-ss") + 1] == "42.500000"
@@ -254,6 +316,39 @@ def test_new_chunks_live_in_scratch_behind_a_library_symlink(tmp_path):
     assert not upscale.scratch_chunk_dir(output, work).exists()
 
 
+def test_chunk_staging_replaces_unsafe_entries_and_removes_legacy_work(tmp_path):
+    work = tmp_path / "work"
+
+    unsafe_output = tmp_path / "watch" / ".upscaled" / "unsafe.mkv"
+    unsafe_pointer = upscale.chunk_dir(unsafe_output)
+    unsafe_pointer.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    unsafe_pointer.symlink_to(outside, target_is_directory=True)
+    staged = upscale.prepare_chunk_dir(unsafe_output, work)
+    assert staged.is_symlink() and upscale._within(staged.resolve(), work)
+    assert outside.is_dir()
+
+    file_output = tmp_path / "watch" / ".upscaled" / "file.mkv"
+    file_pointer = upscale.chunk_dir(file_output)
+    file_pointer.write_text("not a chunk directory")
+    assert upscale.prepare_chunk_dir(file_output, work, library=True) == file_pointer
+    assert file_pointer.is_dir()
+
+    nested = file_pointer / "nested"
+    nested.mkdir()
+    (nested / "chunk").write_bytes(b"video")
+    upscale._empty_directory(file_pointer)
+    assert not list(file_pointer.iterdir())
+
+    legacy_output = tmp_path / "watch" / ".upscaled" / "legacy.mkv"
+    legacy = upscale.chunk_dir(legacy_output)
+    legacy.mkdir()
+    (legacy / "chunk.mkv").write_bytes(b"video")
+    upscale.remove_chunk_dir(legacy, work)
+    assert not legacy.exists()
+
+
 def test_legacy_library_chunks_resume_without_being_moved(tmp_path):
     output = tmp_path / "watch" / ".upscaled" / "movie.ai-4k.mkv"
     legacy = upscale.chunk_dir(output)
@@ -280,6 +375,34 @@ def test_scratch_cleanup_removes_finished_and_old_orphans(tmp_path):
 
     assert upscale.cleanup_scratch(work, max_age_seconds=1) == 2
     assert not finished_dir.exists() and not orphan.exists()
+
+
+def test_scratch_cleanup_ignores_missing_and_non_directory_entries(tmp_path):
+    assert upscale.cleanup_scratch(tmp_path / "missing") == 0
+
+    work = tmp_path / "work"
+    work.mkdir()
+    regular = work / "keep.txt"
+    regular.write_text("not render state")
+    target = tmp_path / "target"
+    target.mkdir()
+    link = work / "keep-link"
+    link.symlink_to(target, target_is_directory=True)
+
+    assert upscale.cleanup_scratch(work, max_age_seconds=0) == 0
+    assert regular.read_text() == "not render state"
+    assert link.is_symlink() and target.is_dir()
+
+
+def test_chunk_bytes_counts_finished_chunks_and_ignores_disappeared_entries(tmp_path):
+    job = _job(tmp_path)
+    directory = upscale.chunk_dir(job.output)
+    directory.mkdir(parents=True)
+    (directory / "one.mkv").write_bytes(b"123")
+    (directory / "two.mkv").write_bytes(b"45")
+    (directory / "gone.mkv").symlink_to(tmp_path / "already-removed")
+
+    assert upscale.chunk_bytes(job) == 5
 
 
 def test_interrupted_renders_resume_before_new_ones(tmp_path):
@@ -951,6 +1074,66 @@ def test_playback_heartbeat_expires_and_background_waits(tmp_path, monkeypatch):
         paused_file=tmp_path / "paused",
     )
     assert states == [{"queued": 2, "state": "playback"}]
+
+    assert not upscale.wait_while_playing(
+        lambda: False,
+        {"queued": 2},
+        active=lambda: False,
+        pause_file=tmp_path / "pause",
+        paused_file=tmp_path / "paused",
+    )
+
+
+def test_run_loop_rechecks_after_playback_and_stops_before_planning(tmp_path, monkeypatch):
+    monkeypatch.setattr(upscale, "cleanup_scratch", lambda *_a, **_k: 0)
+    monkeypatch.setattr(upscale, "forgive_gpu_failures", lambda: 0)
+    monkeypatch.setattr(upscale, "wait_while_paused", lambda *_a, **_k: False)
+
+    calls = []
+
+    def playback(should_stop, _status, **_kwargs):
+        calls.append("playback")
+        signal.raise_signal(signal.SIGTERM)
+        return True
+
+    monkeypatch.setattr(upscale, "wait_while_playing", playback)
+    monkeypatch.setattr(
+        upscale.ml,
+        "connect",
+        lambda _db: pytest.fail("the stopped loop must not open the catalog"),
+    )
+    old_term, old_int = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        assert upscale.run(tmp_path, tmp_path / "lib.sqlite", 0) == 0
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+    assert calls == ["playback"]
+
+
+def test_run_reports_the_scratch_floor_before_starting_a_render(tmp_path, monkeypatch):
+    root, conn = _catalog(tmp_path)
+    conn.close()
+    statuses = []
+    monkeypatch.setattr(upscale, "cleanup_scratch", lambda *_a, **_k: 0)
+    monkeypatch.setattr(upscale, "forgive_gpu_failures", lambda: 0)
+    monkeypatch.setattr(upscale, "wait_while_paused", lambda *_a, **_k: False)
+    monkeypatch.setattr(upscale, "wait_while_playing", lambda *_a, **_k: False)
+    monkeypatch.setattr(upscale, "retry_failures", lambda: None)
+    monkeypatch.setattr(upscale, "has_room", lambda *_a, **_k: True)
+    monkeypatch.setattr(upscale, "needs_scratch", lambda _job: True)
+    monkeypatch.setattr(upscale, "has_scratch_room", lambda *_a, **_k: False)
+    monkeypatch.setattr(upscale, "write_status", lambda status: statuses.append(status))
+
+    old_term, old_int = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        assert upscale.run(root, tmp_path / "lib.sqlite", 0, once=True) == 0
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+
+    assert statuses[-1]["state"] == "scratch-floor"
+    assert statuses[-1]["next"]
 
 
 def test_a_lease_pause_is_acknowledged_during_playback(tmp_path, monkeypatch):
