@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- CI: jobs are skipped when a change cannot affect them (rules in `ci.yml`).
+
 - A bad `CLOCKWORK_UPSCALE_RETRY_DELAYS` (not a number, not finite, zero, negative or over a year) now stops the
   upscaler at start with a message naming the setting, instead of breaking the web app's import, stranding failed
   renders or retrying them at once.
