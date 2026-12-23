@@ -12,16 +12,6 @@ Mark items `[x]` when complete and move them to Done.
 
 - [ ] [codecov:2026-12-20] **Raise patch coverage on PR #281: 92.1053% patched, 6 changed lines have no test coverage.** Files: web/semantic_search.py (5 missing, 93.05%), web/app.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:281, https://github.com/casonk/clockwork/pull/281#issuecomment-7882204390)
 - [ ] [codecov:2026-12-05] **Raise patch coverage on PR #270: 55.3505% patched, 242 changed lines have no test coverage.** Files: web/upscale.py (100 missing, 60%), web/rife/ifnet_v4_25.py (91 missing, 0%), web/interpolate.py (32 missing, 57.89%), web/library_pages.py (10 missing, 88.37%), web/rife/warplayer.py (9 missing, 0%). Add tests for the uncovered lines. (codecov-pr:270, https://github.com/casonk/clockwork/pull/270#issuecomment-7428494074)
-- [ ] [bug-sweep:2026-12-06] **Medium — validate automatic upscaler retry delays before
-  starting the service.** `web/upscale.py:105-109` converts
-  `CLOCKWORK_UPSCALE_RETRY_DELAYS` directly at import time without rejecting malformed,
-  non-finite, zero, or negative values. Reproductions showed that `not-a-number` raises
-  `ValueError` and prevents the module from importing, `nan` stores a retry deadline that
-  never becomes due, and `-1` releases a failed render immediately; a bad local setting can
-  therefore take the upscaler/web import path down, silently strand failed work, or create
-  rapid retry churn. Parse this setting with an actionable configuration error, require a
-  finite positive sequence (while preserving an empty value as the documented opt-out), and
-  add tests for malformed, non-finite, zero, and negative entries.
 - [ ] [manual:2026-12-05] **Cache 4K upscales again after the storage upgrade.** Background 4K renders are off:
   with read-ahead caching their caches were about 93% of each video, about 4.7 TiB for 703 titles, against about
   1.5 TiB free above the floor. Once there is room (or 4K renders much faster), set
@@ -106,6 +96,9 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [bug-sweep:2026-12-06] **Validate automatic upscaler retry delays.** Delays must be finite,
+  above 0 and at most a year; otherwise the worker refuses to start and the web app still imports.
 
 - [x] [bug-sweep:2026-12-05] **High — escape paths in trimmed ffconcat files used for late seeks.**
   `web/streaming.py:103-130` writes each absolute chunk path inside single quotes without

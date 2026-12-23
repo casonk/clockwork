@@ -102,11 +102,36 @@ RETRY_FILE = Path(
 )
 # Minutes to wait before each automatic retry; after the last, a failed video waits to be
 # asked for. Empty turns automatic retries off.
-RETRY_DELAYS_MIN = tuple(
-    float(part)
-    for part in os.environ.get("CLOCKWORK_UPSCALE_RETRY_DELAYS", "15,60,360,1440").split(",")
-    if part.strip()
-)
+RETRY_DELAY_MAX_MIN = 525600.0  # a year; far larger values overflow the clock
+
+
+def parse_retry_delays(text: str) -> tuple[float, ...]:
+    """The delays in ``CLOCKWORK_UPSCALE_RETRY_DELAYS``; ValueError says what to fix."""
+    delays = []
+    for part in filter(None, (piece.strip() for piece in text.split(","))):
+        try:
+            minutes = float(part)
+        except ValueError:
+            minutes = math.nan
+        if not 0 < minutes <= RETRY_DELAY_MAX_MIN:  # also false for nan
+            raise ValueError(
+                f"CLOCKWORK_UPSCALE_RETRY_DELAYS: {part!r} is not a number of minutes above 0 and "
+                f"at most {RETRY_DELAY_MAX_MIN:.0f}; use a list such as 15,60,360,1440, "
+                "or leave it empty to turn retries off"
+            )
+        delays.append(minutes)
+    return tuple(delays)
+
+
+# A bad value must not stop the web app from importing this module; the worker refuses to start.
+RETRY_DELAYS_ERROR = ""
+try:
+    RETRY_DELAYS_MIN = parse_retry_delays(
+        os.environ.get("CLOCKWORK_UPSCALE_RETRY_DELAYS", "15,60,360,1440")
+    )
+except ValueError as exc:
+    RETRY_DELAYS_MIN, RETRY_DELAYS_ERROR = (), str(exc)
+    print(RETRY_DELAYS_ERROR, file=sys.stderr)
 # Videos someone asked for from the player, rendered before the rest of the queue.
 PRIORITY_FILE = Path(
     os.environ.get(
@@ -2587,6 +2612,8 @@ def main(argv: list[str] | None = None) -> int:
         return selftest(args.work)
     if args.command == "render-one":
         return render_one(args.root, args.db, args.min_free_gb, args.source)
+    if RETRY_DELAYS_ERROR:
+        parser.error(RETRY_DELAYS_ERROR)
     return run(args.root, args.db, args.min_free_gb, once=args.once)
 
 

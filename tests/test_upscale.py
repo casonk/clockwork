@@ -1338,3 +1338,42 @@ def test_the_run_loop_retries_a_render_that_failed(tmp_path, monkeypatch):
     # With no wait, the next pass releases it and it renders again at once.
     assert keys[1] == keys[0]
     assert upscale.load_retries() == {}
+
+
+def _start_worker_with_retry_delays(tmp_path, value):
+    """Import the upscaler afresh with the setting and start a stubbed worker."""
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import upscale\n"
+        "upscale.run = lambda *a, **k: print('started', upscale.RETRY_DELAYS_MIN) or 0\n"
+        "print('imported', flush=True)\n"
+        "raise SystemExit(upscale.main(['run']))\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code, str(Path(upscale.__file__).parent)],
+        env={**os.environ, "HOME": str(tmp_path), "CLOCKWORK_UPSCALE_RETRY_DELAYS": value},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize(
+    "value", ["not-a-number", "nan", "inf", "0", "-1", "15,-1", "1e308", "15;60"]
+)
+def test_bad_retry_delays_stop_the_worker_but_not_the_import(tmp_path, value):
+    result = _start_worker_with_retry_delays(tmp_path, value)
+    assert "imported" in result.stdout, result.stderr
+    assert "started" not in result.stdout
+    assert result.returncode != 0
+    assert "CLOCKWORK_UPSCALE_RETRY_DELAYS" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("value", "delays"),
+    [("", "()"), ("15, 60,", "(15.0, 60.0)"), ("0.5", "(0.5,)")],
+)
+def test_usable_retry_delays_start_the_worker(tmp_path, value, delays):
+    result = _start_worker_with_retry_delays(tmp_path, value)
+    assert result.returncode == 0, result.stderr
+    assert f"started {delays}" in result.stdout

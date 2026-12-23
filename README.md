@@ -583,7 +583,8 @@ deleted or renamed are removed a week after the upscaler first notices.
 
 **Automatic retries.** A render that fails is tried again after 15 minutes, 1 hour,
 6 hours and 24 hours (`CLOCKWORK_UPSCALE_RETRY_DELAYS`, in minutes; empty turns this
-off), then waits to be asked for. The count starts again when an attempt saves more
+off), then waits to be asked for. Each delay must be above 0 and at most 525600
+(a year); with any other value the upscaler does not start and its log says why. The count starts again when an attempt saves more
 of the video, and a render someone asked for goes back among the requests. A retried
 render takes its usual place in the queue, so one the background queue leaves out
 (4K) still runs only when requested.
