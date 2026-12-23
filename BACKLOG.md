@@ -49,11 +49,6 @@ Mark items `[x]` when complete and move them to Done.
   needs title and artist matching, so build it as a preview the user approves before anything is
   added; never add a guessed match silently.
 
-- [ ] [manual:2026-11-05] **Fix the failing `tests/test_site_chrome.py` test** —
-  `test_publish_writes_both_files_once_and_skips_a_missing_directory` fails on `main`
-  (an assertion at line 73); it predates this month's work and is the only red test in
-  the suite.
-
 - [ ] [manual:2026-11-04] **Complete Tradility UI federation** — after the
   standalone Tradility web service is installed and verified, set
   `CLOCKWORK_TRADILITY_WEB_URL` for the Clockwork service, preserve optional To
@@ -96,6 +91,9 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-05] **Fix the failing `tests/test_site_chrome.py` test** — fixed by #191, which
+  keeps the developer's rendered themes out of the publish test.
 
 - [x] [bug-sweep:2026-12-06] **Validate automatic upscaler retry delays.** Delays must be finite,
   above 0 and at most a year; otherwise the worker refuses to start and the web app still imports.
