@@ -70,12 +70,13 @@ FIXED_ITEMS = {
     "nav:system": ("System", "⚙️"),
     "nav:operations": ("Operations", "📊"),
     "nav:apps": ("Apps", "🧩"),
+    "nav:pins": ("Pins", "⭐"),
 }
 
 SERVICE_GROUP_DESTINATIONS = {
     "Monitoring": "operations",
     "Pit Box": "operations",
-    "Pinned": "apps",
+    "Pinned": "pins",
     "Infrastructure": "apps",
     "AI": "apps",
     "Other": "apps",
@@ -117,7 +118,7 @@ def site_menus(
         label, icon = labelled(key, *FIXED_ITEMS[key], labels)
         return {"label": label, "icon": icon}
 
-    grouped = {"operations": [], "apps": []}
+    grouped = {"operations": [], "apps": [], "pins": []}
     for group in service_groups or []:
         destination = SERVICE_GROUP_DESTINATIONS.get(group.get("label"), "apps")
         grouped[destination].append(group)
@@ -142,6 +143,13 @@ def site_menus(
             **fixed("nav:apps"),
             "entries": [],
             "groups": grouped["apps"],
+            "align": "right",
+        },
+        "pins": {
+            **fixed("nav:pins"),
+            "entries": [],
+            "groups": grouped["pins"],
+            "pins_hint": "Star a card on Home",
             "align": "right",
         },
     }
@@ -216,6 +224,13 @@ def build_nav(
                 "icon": menus["apps"]["icon"],
                 "align": menus["apps"]["align"],
                 "menu": service_entries("apps"),
+            },
+            {
+                "label": menus["pins"]["label"],
+                "icon": menus["pins"]["icon"],
+                "align": menus["pins"]["align"],
+                "menu": service_entries("pins")
+                or [{"label": "Star a card on Home", "icon": "☆", "url": own("/home")}],
             },
         ],
     }

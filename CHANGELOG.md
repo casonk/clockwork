@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Home cards have a star. Starred cards are listed in a new **Pins** menu in the top bar, which replaces the
+  "Pinned" section of the Apps menu. Registry `top_bar = true` entries are the pins until you change one; your
+  stars are saved in the ignored `config/home-cards.json`.
 ### Changed
 - CI: jobs are skipped when a change cannot affect them (rules in `ci.yml`).
 

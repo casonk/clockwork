@@ -25,6 +25,7 @@ FILE = Path(os.environ.get("CLOCKWORK_HOME_CARDS_FILE", ROOT / "config" / "home-
 DEFAULT_ICON = "🔗"
 MAX_LINKS = 100
 MAX_HIDDEN = 500
+MAX_STARRED = 100
 MAX_URL = 300
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 PATH_URL_RE = re.compile(r"/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*")
@@ -49,12 +50,13 @@ def _clean_link(card: Any) -> dict[str, str]:
 
 
 def load(*, strict: bool = False) -> dict[str, Any]:
-    """``{"hidden": list | None, "links": [...]}``; ``hidden`` is None until first saved.
+    """``{"hidden": list | None, "starred": list | None, "links": [...]}``; a list is None until
+    first saved.
 
     A missing file is the default. An unreadable one is the default for the portal (Home still
     renders) and an error for a change, which refuses to overwrite it.
     """
-    empty: dict[str, Any] = {"hidden": None, "links": []}
+    empty: dict[str, Any] = {"hidden": None, "starred": None, "links": []}
     if not FILE.is_file():
         return empty
     try:
@@ -66,10 +68,19 @@ def load(*, strict: bool = False) -> dict[str, Any]:
             isinstance(hidden, list) and all(isinstance(n, str) and n for n in hidden)
         ):
             raise ValueError("hidden")
+        starred = raw.get("starred")
+        if starred is not None and not (
+            isinstance(starred, list) and all(isinstance(n, str) and n for n in starred)
+        ):
+            raise ValueError("starred")
         links = raw.get("links", [])
         if not isinstance(links, list):
             raise ValueError("links")
-        return {"hidden": hidden, "links": [_clean_link(card) for card in links]}
+        return {
+            "hidden": hidden,
+            "starred": starred,
+            "links": [_clean_link(card) for card in links],
+        }
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, KeyError) as exc:
         if strict:
             raise HomeCardError("the home cards file is unreadable") from exc
@@ -110,6 +121,27 @@ def set_hidden(name: str, hidden: bool, *, default: set[str]) -> None:
     else:
         current.discard(name)
     document["hidden"] = sorted(current)
+    save(document)
+
+
+def starred_names(default: set[str]) -> set[str]:
+    """The cards in the Pins menu: the saved list, or ``default`` until one has been saved."""
+    stored = load()["starred"]
+    return set(default) if stored is None else set(stored)
+
+
+def set_starred(name: str, starred: bool, *, default: set[str]) -> None:
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise HomeCardError("card: a service or page name")
+    document = load(strict=True)
+    current = set(default) if document["starred"] is None else set(document["starred"])
+    if starred:
+        if len(current) >= MAX_STARRED and name not in current:
+            raise HomeCardError(f"at most {MAX_STARRED} pinned cards")
+        current.add(name)
+    else:
+        current.discard(name)
+    document["starred"] = sorted(current)
     save(document)
 
 

@@ -63,6 +63,7 @@ def test_build_nav_makes_absolute_links_and_flags_services():
         "System",
         "Operations",
         "Apps",
+        "Pins",
     ]
     tab = next(i for i in nav["items"] if i["label"] == "Search")
     assert tab["url"].endswith("/search") and "menu" not in tab  # a direct link, not a menu
@@ -71,8 +72,10 @@ def test_build_nav_makes_absolute_links_and_flags_services():
     system = next(i for i in nav["items"] if i["label"] == "System")["menu"]
     assert system[0] == {"label": "Clockwork", "icon": "⏰", "url": "https://clock.example/"}
     apps = next(i for i in nav["items"] if i["label"] == "Apps")["menu"]
-    assert {"section": "Pinned"} in apps and {"section": "Infrastructure"} in apps
-    sample = next(e for e in apps if e.get("label") == "Sample App")
+    assert {"section": "Infrastructure"} in apps
+    pins = next(i for i in nav["items"] if i["label"] == "Pins")["menu"]
+    assert {"section": "Pinned"} in pins
+    sample = next(e for e in pins if e.get("label") == "Sample App")
     assert sample["service"] is True and sample["url"] == "https://sample.example/"
     local = next(e for e in apps if e.get("label") == "Local")
     assert local["url"] == "https://clock.example/local"
@@ -110,6 +113,7 @@ def test_api_site_nav_serves_the_document():
         "System",
         "Operations",
         "Apps",
+        "Pins",
     ]
 
 

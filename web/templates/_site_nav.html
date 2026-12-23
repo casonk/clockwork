@@ -11,7 +11,7 @@
     </details>
     {% endfor %}
     <a class="cw-site-nav__direct" href="{{ menus.search.path }}" {% if request.path == menus.search.path %}aria-current="page"{% endif %}>{{ menus.search.icon }} <span>{{ menus.search.label }}</span></a>
-    {% for menu in [menus.system, menus.operations, menus.apps] %}
+    {% for menu in [menus.system, menus.operations, menus.apps, menus.pins] %}
     <details class="cw-site-nav__group{% if menu.align == 'right' %} cw-site-nav__group--right{% endif %}">
       <summary>{{ menu.icon }} <span class="cw-site-nav__desktop-label">{{ menu.label }}</span><span class="cw-site-nav__mobile-label">{{ menu.mobile or menu.label }}</span></summary>
       <div class="cw-site-nav__menu">{% for e in menu.entries %}
@@ -20,6 +20,7 @@
         <div class="cw-site-nav__section">{{ group.label }}</div>
         {% for svc in group.services %}<a href="{{ svc.url }}">{{ svc.icon }} {{ svc.display }}</a>{% endfor %}
         {% endfor %}
+        {% if menu.pins_hint and not menu.groups %}<a href="/home">{{ menu.pins_hint }}</a>{% endif %}
       </div>
     </details>
     {% endfor %}

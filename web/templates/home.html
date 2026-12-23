@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+{% macro star(card, label) %}{% set on = card.name in starred %}
+<form method="post" action="/home/star" class="card-star">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="name" value="{{ card.name }}">
+  <input type="hidden" name="starred" value="{{ '0' if on else '1' }}">
+  <button type="submit" class="favorite-btn{% if on %} active{% endif %}" aria-pressed="{{ 'true' if on else 'false' }}"
+          title="{{ 'Unpin' if on else 'Pin' }} {{ label }}" aria-label="{{ 'Unpin' if on else 'Pin' }} {{ label }}">{{ '★' if on else '☆' }}</button>
+</form>
+{% endmacro %}
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -88,6 +97,10 @@
       line-height: 1;
     }
     .card-new-tab:hover { border-color: var(--accent); color: var(--accent); }
+
+    .card-star { position: absolute; top: 40px; right: 8px; line-height: 0; }
+    .favorite-btn { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 21px; line-height: 1; cursor: pointer; }
+    .favorite-btn:hover, .favorite-btn:focus-visible, .favorite-btn.active { color: var(--yellow); }
 
     .card-top { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
     .card-icon { font-size: 22px; line-height: 1; flex-shrink: 0; }
@@ -242,6 +255,7 @@
               onclick="this.disabled=true;this.textContent='…';this.form.submit()">Rebuild</button>
           </form>
         </div>
+        {{ star(card, "Remote Desktop") }}
       </div>
       {% elif card.placeholder %}
       <div class="card card-placeholder">
@@ -275,6 +289,7 @@
         </a>
         <a href="{{ card.url }}" class="card-new-tab" target="_blank" rel="noopener noreferrer"
            aria-label="Open {{ card.display }} in a new tab" title="Open {{ card.display }} in a new tab">↗</a>
+        {{ star(card, card.display) }}
       </div>
       {% endif %}
       {% endfor %}
