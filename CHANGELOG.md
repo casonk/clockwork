@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The phone top bar uses short names: Find for Search and Sys for System, beside Ops.
 - CI uploads the wheel and sdist (kept 14 days) when the packaged files change.
 
 - Home cards have a star. Starred cards are listed in a new **Pins** menu in the top bar, which replaces the

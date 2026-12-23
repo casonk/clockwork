@@ -168,3 +168,11 @@ def test_the_search_tab_is_in_the_server_rendered_bar_and_marks_its_page():
     assert 'class="cw-site-nav__direct" href="/search" aria-current="page"' in here
     elsewhere = client.get("/home").get_data(as_text=True)
     assert 'class="cw-site-nav__direct" href="/search" >' in elsewhere
+
+
+def test_phone_bar_uses_short_names_unless_you_renamed_the_item():
+    nav = site_chrome.build_nav("https://clock.example", [])
+    short = {i["label"]: i.get("mobile", i["label"]) for i in nav["items"]}
+    assert list(short.values()) == ["Lists", "Media", "Find", "Sys", "Ops", "Apps", "Pins"]
+    renamed = site_chrome.site_menus({"nav:system": {"name": "Admin"}})
+    assert "mobile" not in renamed["system"]
