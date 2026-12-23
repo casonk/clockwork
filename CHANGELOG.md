@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI uploads the wheel and sdist (kept 14 days) when the packaged files change.
+
 - Home cards have a star. Starred cards are listed in a new **Pins** menu in the top bar, which replaces the
   "Pinned" section of the Apps menu. Registry `top_bar = true` entries are the pins until you change one; your
   stars are saved in the ignored `config/home-cards.json`.
