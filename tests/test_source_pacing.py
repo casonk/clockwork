@@ -111,3 +111,17 @@ def test_token_refresh_is_not_paced(clock, monkeypatch):
     for _ in range(2):
         youtube_api.access_token({"client_id": "i", "client_secret": "s", "refresh_token": "r"})
     assert clock.slept == []
+
+
+@pytest.mark.parametrize("retry_after", [None, "Wed, 21 Oct 2026 07:28:00 GMT"])
+def test_a_throttle_without_a_usable_retry_after_pauses_for_the_default(
+    clock, monkeypatch, retry_after
+):
+    def urlopen(request, timeout):
+        raise _http_error(429, retry_after=retry_after)
+
+    monkeypatch.setattr(youtube_api.urllib.request, "urlopen", urlopen)
+    with pytest.raises(youtube_api.YouTubeError, match="429"):
+        youtube_api._json_request(_request("a"), error_context="YouTube x")
+    with pytest.raises(youtube_api.YouTubeError, match="retry in 60 s"):
+        youtube_api._json_request(_request("a"), error_context="YouTube x")
