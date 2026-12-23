@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,3 +185,81 @@ def test_page_lists_system_units_with_buttons(client, units, monkeypatch):
     assert "System units" in body and "data-sys-restart" in body and "data-deploy" in body
     rows = client.get("/api/grandmaster").get_json()["system_units"]
     assert {r["name"] for r in rows} == {"gate", "plain"}
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/grandmaster/system/restart", {"name": "plain"}),
+        ("/api/grandmaster/deploy", {"repo": "r"}),
+    ],
+)
+def test_a_second_action_is_turned_away_while_one_runs(client, units, monkeypatch, path, body):
+    class Busy:
+        def try_enter(self, bulk):
+            return False, "another change is running"
+
+    monkeypatch.setattr(system_units, "find_checkout", lambda repo, root=None: Path("/x"))
+    monkeypatch.setattr(system_units, "deploy", lambda checkout: pytest.fail("must not deploy"))
+    monkeypatch.setattr(web_app, "_run", lambda *args, **kw: pytest.fail("must not run"))
+    monkeypatch.setattr(web_app, "_GRANDMASTER_GATE", Busy())
+    response = client.post(path, json=body)
+    assert response.status_code == 429 and "another change" in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize(
+    ("changed", "rows", "critical", "needed"),
+    [
+        (False, [], set(), []),
+        (True, [{"name": "key", "state": "running"}], {"key"}, ["gate", "key"]),
+        (True, [{"name": "idle", "state": "stopped"}], set(), ["gate"]),
+        (True, [{"name": "lost", "state": "running"}], set(), ["gate", "lost"]),
+        (True, [{"name": "far", "state": "running", "repo": "other"}], set(), ["gate"]),
+    ],
+)
+def test_deploy_says_what_still_needs_a_restart(
+    client, units, monkeypatch, changed, rows, critical, needed
+):
+    rows = [
+        {"repo": "wiring", "scope": "user", "unit": "x", "manifest_path": "none", **row}
+        for row in rows
+    ]
+    monkeypatch.setattr(system_units, "find_checkout", lambda repo, root=None: Path("/x"))
+    monkeypatch.setattr(
+        system_units,
+        "deploy",
+        lambda checkout: {
+            "ok": True,
+            "changed": changed,
+            "before": "a",
+            "after": "b",
+            "detail": "",
+        },
+    )
+    monkeypatch.setattr(web_app, "_grandmaster_rows", lambda: rows)
+    monkeypatch.setattr(grandmaster, "critical_apps", lambda: critical)
+    monkeypatch.setattr(web_app, "_find_job", lambda manifest, name: None)
+    result = client.post("/api/grandmaster/deploy", json={"repo": "wiring"}).get_json()
+    assert result["restarted"] == [] and result["restart_needed"] == needed
+
+
+def test_the_command_runner_reports_failures_instead_of_raising(tmp_path):
+    assert system_units.run_command([sys.executable, "-c", "print('hi')"], tmp_path) == (0, "hi")
+    code, output = system_units.run_command([str(tmp_path / "missing")])
+    assert code == 127 and output.startswith("FileNotFoundError")
+
+
+def test_the_portfolio_root_can_be_overridden(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLOCKWORK_PORTFOLIO_ROOT", str(tmp_path))
+    assert system_units.portfolio_root() == tmp_path
+    monkeypatch.delenv("CLOCKWORK_PORTFOLIO_ROOT")
+    assert system_units.portfolio_root() == Path(system_units.__file__).resolve().parents[3]
+
+
+def test_no_unit_file_means_no_units(tmp_path):
+    assert system_units.load_units(tmp_path / "absent.toml") == []
+
+
+def test_deploy_refuses_a_folder_that_is_not_a_checkout(tmp_path):
+    result = system_units.deploy(tmp_path, lambda args, cwd, timeout: (128, "fatal: not a repo"))
+    assert result["ok"] is False and "not a git checkout" in result["detail"]
