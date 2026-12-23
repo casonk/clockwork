@@ -68,14 +68,6 @@ Mark items `[x]` when complete and move them to Done.
   this done when an old hash returns 404 here. Never push an old clone's
   history back.
 
-- [ ] [manual:2026-11-11] **Strip AI-attribution trailers added after the 2026-10-15 rewrite** — assistant
-  co-author and session trailers are back on 62 lines of commit messages on `main`, mostly squash-merge
-  messages (#38 to #57 and #190). A pull request cannot remove them, since a merge only adds commits.
-  Removing them means rewriting `main`: a trailer-only filter leaves every tree identical, but needs
-  the branch ruleset that requires pull requests lifted for one force-push, then a re-sync of every
-  clone, then the purge request above covering the new hashes. Until then, put no attribution lines
-  in commit messages or PR bodies; GitHub builds the squash message from them.
-
 - [ ] [manual:2026-11-11] **Re-sync every local clone after the 2026-11-11 history rewrite.** The
   attribution trailers were stripped from `main` and from all branches in this repository and in
   auto-pass, which changed commit hashes. Before pushing anything from an existing clone:
@@ -91,6 +83,9 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-11] **Strip AI-attribution trailers added after the 2026-10-15 rewrite** — closed
+  2026-12-23: no such trailer on any branch of `origin`.
 
 - [x] [manual:2026-11-05] **Fix the failing `tests/test_site_chrome.py` test** — fixed by #191, which
   keeps the developer's rendered themes out of the publish test.
