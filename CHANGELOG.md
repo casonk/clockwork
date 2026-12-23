@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A bad `CLOCKWORK_UPSCALE_RETRY_DELAYS` (not a number, not finite, zero, negative or over a year) now stops the
+  upscaler at start with a message naming the setting, instead of breaking the web app's import, stranding failed
+  renders or retrying them at once.
 - The top bar replaces the 29-row Services dropdown with three focused menus: System for Clockwork controls,
   Operations for monitoring and remote administration, and Apps for user-facing and infrastructure services such as
   Magneto. The shared bar injected into other services uses the same grouping, including a six-item mobile layout.
