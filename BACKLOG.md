@@ -19,13 +19,6 @@ Mark items `[x]` when complete and move them to Done.
   at full duty (about 8.5 fps), against 55 in-between frames per second for the network alone. Frames are decoded,
   generated, copied back and encoded largely in turn, and the temperature guard pauses on top. Measure the cooling
   share, then try writing to the encoder from its own thread. File: `web/upscale.py`.
-- [ ] [manual:2026-12-01] **Cope with GitHub macOS runners that are never assigned.** On PR #263 an iPad
-  Simulator job and both macOS install checks ended after about 15 minutes with "The job was not
-  acquired by Runner of type hosted even after multiple attempts", without running a step; GitHub
-  cited macOS arm64 capacity. Each needed a manual re-run, and other macOS jobs queued for several
-  minutes. Options: re-run such jobs automatically, run the macOS jobs less often, or register a
-  self-hosted Mac runner (weigh its risk first: this repository is public). Files:
-  `.github/workflows/safari.yml`, `.github/workflows/ci.yml`, `docs/safari-testing.md`.
 - [x] [codecov:2026-11-18] **Raise patch coverage on PR #221: 94.1176% patched, 2 changed lines have no test coverage.** Files: web/media_library.py (2 missing, 91.66%). Add tests for the uncovered lines. (codecov-pr:221, https://github.com/casonk/clockwork/pull/221#issuecomment-6970009577) Done 2026-12-23: covered the invalid provider-year fallback while preserving the fuzzy title suggestion.
 - [x] [codecov:2026-11-17] **Raise patch coverage on PR #218: 71.8391% patched, 49 changed lines have no test coverage.** Files: web/upscale.py (48 missing, 70.55%), web/library_pages.py (1 missing, 90.9%). Add tests for the uncovered lines. (codecov-pr:218, https://github.com/casonk/clockwork/pull/218#issuecomment-6931729597) Done 2026-12-23: added regressions for staging cleanup, scratch accounting, join interruption, and idle playback paths; later tests already cover the remaining live behavior.
 - [ ] [manual:2026-11-11] **Apple Music playlist sync** — Apple Music is link-only today. A
@@ -74,6 +67,15 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-12-01] **Cope with GitHub macOS runners that are never assigned.** On PR #263 an iPad
+  Simulator job and both macOS install checks ended after about 15 minutes with "The job was not
+  acquired by Runner of type hosted even after multiple attempts", without running a step; GitHub
+  cited macOS arm64 capacity. Each needed a manual re-run, and other macOS jobs queued for several
+  minutes. Options: re-run such jobs automatically, run the macOS jobs less often, or register a
+  self-hosted Mac runner (weigh its risk first: this repository is public). Files:
+  `.github/workflows/safari.yml`, `.github/workflows/ci.yml`, `docs/safari-testing.md`.
+  Done 2026-12-23: `rerun-unassigned.yml` re-runs such jobs. It can first act once it is on `main`; it has not yet met a real unassigned job.
 
 - [x] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page. Done 2026-12-23: five or more attempts saving nothing over six hours warn in the journal and on Library → Manage.
 

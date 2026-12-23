@@ -1,0 +1,30 @@
+name: Re-run unassigned jobs
+
+# GitHub sometimes never assigns a runner (mostly macOS) and fails the job without running a
+# step. Run those again, twice at most. Runs from the default branch: it never checks out or
+# executes the code of the run it is looking at.
+on:
+  workflow_run:
+    workflows: [CI, Safari]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 scripts/rerun_unassigned_jobs.py
