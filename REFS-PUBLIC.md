@@ -25,6 +25,21 @@
   sources used by the reading list
 - https://torrents-csv.com/, https://nyaa.si/, and https://apibay.org/ —
   optional public release-search sources used by the media workflow
+- https://html.duckduckgo.com/html/ — paced public-web lookup used to find
+  allowlisted list-item destinations
+- https://www.amazon.com/, https://www.walmart.com/, https://www.target.com/,
+  https://www.ebay.com/, https://www.bestbuy.com/, https://www.kroger.com/,
+  and https://www.instacart.com/ — US shopping and grocery search destinations
+  offered by list lookup
+- https://www.amazon.co.jp/, https://search.rakuten.co.jp/,
+  https://shopping.yahoo.co.jp/, https://www.yodobashi.com/, and
+  https://lohaco.yahoo.co.jp/ — Japan shopping and grocery search destinations
+  offered by list lookup
+- https://www.themoviedb.org/, https://www.imdb.com/, and
+  https://www.justwatch.com/ — movie search destinations offered by list lookup
+- https://open.spotify.com/, https://music.apple.com/, https://bandcamp.com/,
+  and https://www.youtube.com/ — music/video link and search destinations used
+  by list pages
 
 ## Documentation and Specifications
 
