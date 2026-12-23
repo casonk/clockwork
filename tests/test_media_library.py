@@ -1150,6 +1150,8 @@ def test_similar_titles_ranks_near_misses_and_skips_exact_and_wrong_years():
     assert names("Napolean Dynamite") == ["Napoleon Dynamite (2004)"]
     assert names("Se7en") == ["Seven (1995)"]
     assert names("Se7en", year=2010) == []  # year more than one apart
+    invalid_year = ml.similar_titles("Se7en", [{"name": "Seven", "year": "unknown"}], year=1995)
+    assert [candidate["name"] for candidate in invalid_year] == ["Seven"]
     assert names("space balls") == []  # exact once spacing is ignored: strict matcher's job
     assert names("Hotrod") == []
     assert names("ab") == []  # too short to suggest from
