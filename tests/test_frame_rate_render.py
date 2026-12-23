@@ -6,6 +6,8 @@ import io
 import json
 import subprocess
 import sys
+import threading
+import time
 import types
 from dataclasses import replace
 from fractions import Fraction
@@ -143,7 +145,7 @@ def rig(tmp_path, monkeypatch):
     renderer.torch = TORCH
     renderer.work_root = tmp_path / "scratch"
     renderer.model_dir = tmp_path / "models"
-    renderer.stop_event = __import__("threading").Event()
+    renderer.stop_event = threading.Event()
     renderer.yield_requested = lambda _job: False
     renderer.throttle = Throttle()
     renderer.interpolators = {(HEIGHT, WIDTH): Net()}
@@ -390,3 +392,47 @@ def test_a_frame_between_two_is_cropped_back_to_the_video_size(torch_mock):
         (slice(None), slice(None), slice(None, 1080), slice(None, 1920))
     )
     assert out is built.net.return_value.__getitem__.return_value.clamp.return_value
+
+
+def test_frames_are_written_while_the_next_one_is_made():
+    release, written = threading.Event(), []
+
+    def slow_write(data):
+        assert release.wait(5), "the producer waited for the encoder"
+        written.append(data)
+
+    writer = upscale.FrameWriter(slow_write)
+    writer.write(b"1")
+    writer.write(b"2")  # returns although the encoder has not taken the first frame
+    assert written == []
+    release.set()
+    writer.close()
+    assert written == [b"1", b"2"]
+
+
+def test_an_encoder_that_dies_stops_the_producer_instead_of_blocking_it():
+    def broken(_data):
+        raise BrokenPipeError("encoder gone")
+
+    writer = upscale.FrameWriter(broken)
+    with pytest.raises(BrokenPipeError):
+        for _ in range(100):
+            writer.write(b"x")
+            time.sleep(0.01)
+    with pytest.raises(BrokenPipeError):
+        writer.close()
+
+
+def test_the_end_of_a_render_says_how_much_of_it_was_cooling(rig, capsys):
+    class Hot(Throttle):
+        cooled_s = 0.0
+
+        def guard(self):
+            self.cooled_s += 2.0
+            return 0.0
+
+    rig.renderer.throttle = Hot()
+
+    rig.renderer.render(rig.job, lambda _frames, _fps: None)
+
+    assert "film.mkv: 6 frames, cooling 12 s of " in capsys.readouterr().out

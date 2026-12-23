@@ -1629,3 +1629,17 @@ def test_the_run_loop_counts_attempts_that_save_nothing(tmp_path, monkeypatch, s
 
     record = upscale.STALL_FILE
     assert (json.loads(record.read_text())["attempts"] if record.exists() else 0) == attempts
+
+
+def test_the_time_spent_cooling_is_totalled():
+    clock = FakeClock()
+    heat = iter([90.0, 90.0, 50.0])
+    throttle = upscale.Throttle(
+        max_gpu=80,
+        gpu=lambda: next(heat),
+        cpu=lambda: None,
+        sleep=clock.sleep,
+        clock=clock.clock,
+    )
+    assert throttle.guard() == 30.0
+    assert throttle.cooled_s == 30.0

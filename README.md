@@ -531,7 +531,9 @@ new ones start. While a render is in progress, the player already offers the
 finished part ("✨ AI 4K (rendering: first 25:00)"); reload later for more.
 The finished chunks are read from scratch while the joined `.part` file and
 final atomic rename stay on the HDD beside the destination. Audio is encoded
-once from the source, because encoding it per chunk would add up to drift.
+once from the source, because encoding it per chunk would add up to drift. Frames are written to the encoder from their own thread,
+so the next one is made meanwhile, and each render ends with a journal line giving its frames and how
+much of its elapsed time was spent cooling.
 
 The worker is throttled so it does not run the machine hot or loud: it works
 only `CLOCKWORK_UPSCALE_DUTY` of the time (default 0.35, never above
