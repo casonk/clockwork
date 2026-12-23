@@ -10,7 +10,6 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
-- [ ] [codecov:2026-12-20] **Raise patch coverage on PR #281: 92.1053% patched, 6 changed lines have no test coverage.** Files: web/semantic_search.py (5 missing, 93.05%), web/app.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:281, https://github.com/casonk/clockwork/pull/281#issuecomment-7882204390)
 - [ ] [codecov:2026-12-05] **Raise patch coverage on PR #270: 55.3505% patched, 242 changed lines have no test coverage.** Files: web/upscale.py (100 missing, 60%), web/rife/ifnet_v4_25.py (91 missing, 0%), web/interpolate.py (32 missing, 57.89%), web/library_pages.py (10 missing, 88.37%), web/rife/warplayer.py (9 missing, 0%). Add tests for the uncovered lines. (codecov-pr:270, https://github.com/casonk/clockwork/pull/270#issuecomment-7428494074)
 - [ ] [manual:2026-12-05] **Cache 4K upscales again after the storage upgrade.** Background 4K renders are off:
   with read-ahead caching their caches were about 93% of each video, about 4.7 TiB for 703 titles, against about
@@ -83,6 +82,8 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [codecov:2026-12-20] **Raise patch coverage on PR #281: 92.1053% patched, 6 changed lines have no test coverage.** Files: web/semantic_search.py (5 missing, 93.05%), web/app.py (1 missing, 66.66%). Add tests for the uncovered lines. (codecov-pr:281, https://github.com/casonk/clockwork/pull/281#issuecomment-7882204390) Done 2026-12-23: all 6 lines covered.
 
 - [x] [manual:2026-12-23] **Upload build artifacts from CI.** The `build` job keeps the wheel and sdist for 14 days.
 - [x] [manual:2026-12-23] **Run CI jobs only when relevant files change.** Jobs are skipped when a change cannot affect them (rules in `ci.yml`).
