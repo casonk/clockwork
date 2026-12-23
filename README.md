@@ -431,16 +431,21 @@ See `config/youtube.env.example` for the complete environment template.
 
 `web/providers.py` is the one place that knows about outside services. Each service is a
 `Provider` subclass in `REGISTRY` that declares its `capabilities`: `link` (parse a pasted URL
-into item fields), `browse` (list an account's playlists and their entries) and `write` (create
-playlists and add entries). The list pages, the playlist browser and the copy flow only use that
+into item fields), `browse` (list an account's playlists and their entries), `write` (create
+playlists and add entries) and `search` (find candidates by name). The list pages, the playlist browser and the copy flow only use that
 interface, so a new service is one subclass plus its item fields in `_simple_list_config`.
 
 | Provider | Pages | Capabilities | Status |
 |---|---|---|---|
-| Spotify | To Listen | link, browse, write | live; browser separates owned and followed playlists, with opt-in YouTube match suggestions |
-| YouTube | To Watch, To Listen | link, browse, write | live |
+| Spotify | To Listen | link, browse, write, search | live, with search; browser separates owned and followed playlists, with opt-in YouTube match suggestions |
+| YouTube | To Watch, To Listen | link, browse, write, search | live |
 | Apple Music | To Listen | link | links only: playlist sync needs a MusicKit developer token (Apple Developer Program) and a user token |
 | Apple TV | To Watch | link | links only: Apple publishes no watchlist or Up Next API, so nothing can sync |
+
+The playlist browser can copy to the other service (Spotify and YouTube, on To Listen). Such a
+copy searches by name and shows up to three candidates for each of the first 20 items (a YouTube
+search costs 100 of the 10,000 daily quota units). Every item starts on **Skip**, and only the
+candidates you pick are added.
 
 A link-only provider needs no credentials: its 🍎 link and "Link <service>" form appear on the
 item automatically, and it is saved through `POST /<page>/link-provider/<provider id>`.

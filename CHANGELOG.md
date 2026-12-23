@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Playlists can be copied between Spotify and YouTube: matches are found by name and shown in a preview, and
+  only the ones you pick are added.
+
 - Upscale and frame-rate renders write to the encoder from a separate thread, and log the time spent cooling.
   The speed effect is not yet measured.
 

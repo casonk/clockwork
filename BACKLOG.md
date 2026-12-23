@@ -30,11 +30,6 @@ Mark items `[x]` when complete and move them to Done.
   Apple Music subscription for the user token, which is re-issued about every six months. Blocked
   until there is a subscription. Apple TV stays link-only (no public watchlist or Up Next API).
 
-- [ ] [manual:2026-11-11] **Cross-service playlist copy with a preview** — copying is limited to
-  one service (Spotify to Spotify, YouTube account to YouTube account). Copying between services
-  needs title and artist matching, so build it as a preview the user approves before anything is
-  added; never add a guessed match silently.
-
 - [ ] [manual:2026-11-04] **Complete Tradility UI federation** — after the
   standalone Tradility web service is installed and verified, set
   `CLOCKWORK_TRADILITY_WEB_URL` for the Clockwork service, preserve optional To
@@ -69,6 +64,12 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-11] **Cross-service playlist copy with a preview** — copying is limited to
+  one service (Spotify to Spotify, YouTube account to YouTube account). Copying between services
+  needs title and artist matching, so build it as a preview the user approves before anything is
+  added; never add a guessed match silently.
+  Done 2026-12-23: the copy previews name matches and adds only picked ones. Not tried against the live services.
 
 - [x] [manual:2026-12-01] **Cope with GitHub macOS runners that are never assigned.** On PR #263 an iPad
   Simulator job and both macOS install checks ended after about 15 minutes with "The job was not

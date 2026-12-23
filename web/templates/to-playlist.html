@@ -126,7 +126,7 @@
                   <span class="grow"></span>
                   <select name="dest" id="dest" aria-label="Copy to">
                     {% for d in destinations %}
-                      <optgroup label="{{ d.provider.label }}">
+                      <optgroup label="{{ d.provider.label }}{% if d.cross %} (match by name, preview first){% endif %}">
                         <option value="{{ d.provider.id }}|new">＋ New playlist…</option>
                         {% for pl in d.playlists %}
                           {% if not (d.provider.id == chosen.id and pl.id == view.current.id) %}
@@ -140,7 +140,7 @@
                   <button class="btn" type="submit" name="mode" value="selected" id="copy-selected" disabled>Copy selected</button>
                   <button class="btn" type="submit" name="mode" value="all" title="Add every item on this playlist to the destination">Copy whole playlist</button>
                 </div>
-                <p class="small muted">Copies only add: nothing is removed here or on the destination, and items it already has are skipped. Copies go to the same service ({{ chosen.label.split(' ')[0] }}), including another account.{% if chosen.field == 'youtube_video_id' %} YouTube allows about 100 inserted items a day per 5,000 quota units used, so a run is capped at 100.{% endif %}</p>
+                <p class="small muted">Copies only add: nothing is removed here or on the destination, and items it already has are skipped. Copying to the other service searches it by name and shows the matches for you to approve before anything is added.{% if chosen.field == 'youtube_video_id' %} YouTube allows about 100 inserted items a day per 5,000 quota units used, so a run is capped at 100.{% endif %}</p>
                 {% endif %}
                 <section>
                   {% for entry in view.entries %}

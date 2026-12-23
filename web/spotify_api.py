@@ -291,34 +291,47 @@ def playlist_items(settings: Settings) -> list[dict[str, str]]:
             if not isinstance(entry, dict):
                 continue
             item = entry.get("item") or entry.get("track")  # `track` before the 2026 rename
-            if not isinstance(item, dict) or not item.get("id") or item.get("is_local"):
+            if not isinstance(item, dict) or item.get("is_local"):
                 continue
-            kind = str(item.get("type") or "track")
-            if kind not in PUSHABLE_KINDS:
-                continue
-            by = (
-                (item.get("show") or {}).get("name")
-                if kind == "episode"
-                else ", ".join(
-                    str(a.get("name")) for a in item.get("artists", []) if isinstance(a, dict)
-                )
-            )
-            name = str(item.get("name") or "").strip()
-            if not name:
-                continue
-            out.append(
-                {
-                    "spotify_kind": kind,
-                    "spotify_id": str(item["id"]),
-                    "spotify_uri": f"spotify:{kind}:{item['id']}",
-                    "spotify_url": f"https://open.spotify.com/{kind}/{item['id']}",
-                    "spotify_artist": str(by or "").strip(),
-                    "title": f"{by} – {name}" if by else name,
-                }
-            )
+            row = _item_row(item)
+            if row is not None:
+                out.append(row)
         if not page.get("next"):
             return out
         offset += 50
+
+
+def _item_row(item: dict[str, Any]) -> dict[str, str] | None:
+    """A track or episode from the API as this app stores it, or None when unusable."""
+    kind = str(item.get("type") or "track")
+    name = str(item.get("name") or "").strip()
+    if not item.get("id") or kind not in PUSHABLE_KINDS or not name:
+        return None
+    by = (
+        (item.get("show") or {}).get("name")
+        if kind == "episode"
+        else ", ".join(str(a.get("name")) for a in item.get("artists", []) if isinstance(a, dict))
+    )
+    return {
+        "spotify_kind": kind,
+        "spotify_id": str(item["id"]),
+        "spotify_uri": f"spotify:{kind}:{item['id']}",
+        "spotify_url": f"https://open.spotify.com/{kind}/{item['id']}",
+        "spotify_artist": str(by or "").strip(),
+        "title": f"{by} – {name}" if by else name,
+    }
+
+
+def search_tracks(settings: Settings, query: str, limit: int = 3) -> list[dict[str, str]]:
+    """A few read-only track candidates for a search the user asked for."""
+    text = str(query or "").strip()
+    if not text:
+        raise SpotifyError("Spotify search query cannot be empty")
+    payload = _get("search", access_token(settings), q=text, type="track", limit=limit)
+    tracks = payload.get("tracks")
+    items = tracks.get("items", []) if isinstance(tracks, dict) else []
+    rows = (_item_row(item) for item in items if isinstance(item, dict))
+    return [row for row in rows if row is not None]
 
 
 def create_playlist(settings: Settings, title: str, description: str = "") -> str:

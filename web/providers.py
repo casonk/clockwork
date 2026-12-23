@@ -9,6 +9,7 @@ What a provider can do is declared in ``capabilities``:
 ``link``    parse a pasted URL into item fields (``parse_link``), shown as a link on the item
 ``browse``  list the account's playlists and their entries (``accounts``, ``playlists``, ``entries``)
 ``write``   create playlists and add entries (``create_playlist``, ``add``)
+``search``  find candidates by name (``search``), for copies from another service
 
 A provider that only links (Apple Music today) needs no accounts or credentials. Item fields are
 namespaced by provider (``spotify_*``, ``youtube_*``, ``apple_music_*``); ``field`` names the one
@@ -35,8 +36,39 @@ except ModuleNotFoundError:  # web/app.py run as a script
 LINK = "link"
 BROWSE = "browse"
 WRITE = "write"
+SEARCH = "search"
 
 YOUTUBE_COPY_LIMIT = 100  # playlistItems.insert costs 50 quota units of the 10,000 a day
+
+
+# Words a video title adds around the song's own name.
+_DECORATION = re.compile(
+    r"[(\[][^)\]]*\b(?:official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k)\b[^)\]]*[)\]]"
+    r"|\|.*$|\bofficial (?:music )?(?:video|audio)\b",
+    re.IGNORECASE,
+)
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.casefold())
+
+
+def search_query(entry: dict[str, Any]) -> str:
+    """The words to search another service for: the title without decoration, and the artist."""
+    title = _DECORATION.sub(" ", str(entry.get("title") or ""))
+    sub = str(entry.get("sub") or "")
+    if sub.endswith(" - Topic"):  # YouTube's auto-made artist channels
+        artist = sub.removesuffix(" - Topic")
+        if not set(_words(artist)) <= set(_words(title)):
+            title = f"{artist} {title}"
+    return " ".join(re.findall(r"[\w'&.]+", title))
+
+
+def is_close(query: str, candidate: dict[str, Any]) -> bool:
+    """True when the candidate names every word searched for. A hint, never a choice."""
+    wanted = set(_words(query))
+    found = set(_words(f"{candidate.get('title', '')} {candidate.get('sub', '')}"))
+    return bool(wanted) and wanted <= found
 
 
 class ProviderError(RuntimeError):
@@ -92,6 +124,10 @@ class Provider:
     def create_playlist(self, account: Account, key: str, title: str) -> str:
         raise ProviderError(f"{self.label} playlists cannot be created")
 
+    def search(self, account: Account, query: str) -> list[dict[str, Any]]:
+        """Candidates shaped like ``entries`` rows."""
+        raise ProviderError(f"{self.label} cannot be searched")
+
     def add(
         self, account: Account, key: str, playlist_id: str, entries: list[dict[str, Any]]
     ) -> tuple[int, list[str]]:
@@ -107,7 +143,7 @@ class SpotifyProvider(Provider):
     label = "Spotify"
     field = "spotify_uri"
     pages = ("listen",)
-    capabilities = frozenset({LINK, BROWSE, WRITE})
+    capabilities = frozenset({LINK, BROWSE, WRITE, SEARCH})
     item_fields = (
         "spotify_kind",
         "spotify_id",
@@ -147,6 +183,17 @@ class SpotifyProvider(Provider):
     def create_playlist(self, account: Account, key: str, title: str) -> str:
         return spotify_api.create_playlist(account.settings, title, "Copied by Clockwork.")
 
+    def search(self, account: Account, query: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "title": t["title"],
+                "sub": "",
+                "url": t["spotify_url"],
+                "match": (self.field, t["spotify_uri"]),
+            }
+            for t in spotify_api.search_tracks(account.settings, query)
+        ]
+
     def add(self, account, key, playlist_id, entries):
         try:
             uris = [e["match"][1] for e in entries]
@@ -163,7 +210,7 @@ class YouTubeProvider(Provider):
     label = "YouTube"
     field = "youtube_video_id"
     pages = ("watch", "listen")
-    capabilities = frozenset({LINK, BROWSE, WRITE})
+    capabilities = frozenset({LINK, BROWSE, WRITE, SEARCH})
     item_fields = (
         "youtube_video_id",
         "youtube_playlist_item_id",
@@ -226,6 +273,17 @@ class YouTubeProvider(Provider):
 
     def create_playlist(self, account: Account, key: str, title: str) -> str:
         return youtube_api.create_private_playlist(account.settings, title, "Copied by Clockwork.")
+
+    def search(self, account: Account, query: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "title": v["title"],
+                "sub": v.get("channel", ""),
+                "url": v["url"],
+                "match": (self.field, v["video_id"]),
+            }
+            for v in youtube_api.search_videos(account.settings, query)
+        ]
 
     def add(self, account, key, playlist_id, entries):
         added = 0
