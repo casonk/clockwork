@@ -14,7 +14,7 @@ Mark items `[x]` when complete and move them to Done.
   with read-ahead caching their caches were about 93% of each video, about 4.7 TiB for 703 titles, against about
   1.5 TiB free above the floor. Once there is room (or 4K renders much faster), set
   `CLOCKWORK_UPSCALE_BACKGROUND_4K=1` and re-measure the sizes. Blocked on new storage. Files: `web/upscale.py`,
-  `config/upscale.env.local`.
+  `config/upscale.env.local`. **Requires human:** buy and install more storage, then enable 4K caching.
 - [ ] [manual:2026-12-04] **Speed up 1080p and 4K frame-rate renders.** A 40 s clip took 282 s to render at 1080p60
   at full duty (about 8.5 fps), against 55 in-between frames per second for the network alone. Frames are decoded,
   generated, copied back and encoded largely in turn, and the temperature guard pauses on top. Measure the cooling
@@ -29,6 +29,7 @@ Mark items `[x]` when complete and move them to Done.
   its capabilities) needs an Apple Developer Program membership for the developer token and an
   Apple Music subscription for the user token, which is re-issued about every six months. Blocked
   until there is a subscription. Apple TV stays link-only (no public watchlist or Up Next API).
+  **Requires human:** an Apple Developer Program membership and an Apple Music subscription (both paid).
 
 - [ ] [manual:2026-11-04] **Complete Tradility UI federation** — after the
   standalone Tradility web service is installed and verified, set
@@ -40,6 +41,8 @@ Mark items `[x]` when complete and move them to Done.
   standalone app; To Invest links each ticker to its card, and
   `CLOCKWORK_TRADILITY_CARD_URL` (a `{ticker}` template) points those links at the
   standalone service once it is federated. Remove all of this with the template.
+  Checked 2026-12-23: `tradility-web.service` is running. **Requires human:** set the URL on the live Clockwork
+  service, verify the standalone app covers `/to-tradility`, and approve removing that page and its routes.
 - [ ] [manual:2026-10-15] **Ask GitHub Support to purge pre-rewrite commits** — this
   repository's published history was rewritten (most recently on 2026-10-15,
   to remove per-commit AI attribution trailers). GitHub keeps serving the old
@@ -48,6 +51,7 @@ Mark items `[x]` when complete and move them to Done.
   is filed once for the whole portfolio from traction-control's backlog; mark
   this done when an old hash returns 404 here. Never push an old clone's
   history back.
+  **Requires human:** file the request with GitHub Support from the owner's account.
 
 - [ ] [manual:2026-11-11] **Re-sync every local clone after the 2026-11-11 history rewrite.** The
   attribution trailers were stripped from `main` and from all branches in this repository and in
@@ -60,6 +64,10 @@ Mark items `[x]` when complete and move them to Done.
      (its remote is SSH; fetch from your own shell).
   4. Never push an old clone's history back, since that restores the trailers.
   Mark this done when `git log --all` in each clone shows no assistant co-author or session lines.
+  Checked 2026-12-23 on this machine: `main` matches `origin/main`, the listed worktree is gone and the auto-pass
+  clone shows no such lines. Three Copilot co-author lines remain on `origin/main` itself (commits ee9f7bc,
+  3092320 and 71f53a3), so no re-sync can clear them. **Requires human:** decide whether to rewrite history again
+  to strip them (or accept them), and re-sync any clones on other machines.
 
 ## In Progress
 
