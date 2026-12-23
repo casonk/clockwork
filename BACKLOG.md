@@ -26,8 +26,6 @@ Mark items `[x]` when complete and move them to Done.
   minutes. Options: re-run such jobs automatically, run the macOS jobs less often, or register a
   self-hosted Mac runner (weigh its risk first: this repository is public). Files:
   `.github/workflows/safari.yml`, `.github/workflows/ci.yml`, `docs/safari-testing.md`.
-- [ ] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page.
-
 - [x] [codecov:2026-11-18] **Raise patch coverage on PR #221: 94.1176% patched, 2 changed lines have no test coverage.** Files: web/media_library.py (2 missing, 91.66%). Add tests for the uncovered lines. (codecov-pr:221, https://github.com/casonk/clockwork/pull/221#issuecomment-6970009577) Done 2026-12-23: covered the invalid provider-year fallback while preserving the fuzzy title suggestion.
 - [x] [codecov:2026-11-17] **Raise patch coverage on PR #218: 71.8391% patched, 49 changed lines have no test coverage.** Files: web/upscale.py (48 missing, 70.55%), web/library_pages.py (1 missing, 90.9%). Add tests for the uncovered lines. (codecov-pr:218, https://github.com/casonk/clockwork/pull/218#issuecomment-6931729597) Done 2026-12-23: added regressions for staging cleanup, scratch accounting, join interruption, and idle playback paths; later tests already cover the remaining live behavior.
 - [ ] [manual:2026-11-11] **Apple Music playlist sync** — Apple Music is link-only today. A
@@ -76,6 +74,8 @@ Mark items `[x]` when complete and move them to Done.
 ## In Progress
 
 ## Done
+
+- [x] [manual:2026-11-29] **Notice when the AI upscaler stops making progress.** Renders gave up at their first check for about two weeks while the service stayed active and nothing alerted. Report when repeated renders save no new chunk, and show it on the library manage page. Done 2026-12-23: five or more attempts saving nothing over six hours warn in the journal and on Library → Manage.
 
 - [x] [codecov:2026-11-19] **Raise patch coverage on PR #227: 96% patched, 2 changed lines have no test coverage.** Files: web/youtube_api.py (2 missing, 94.87%). Add tests for the uncovered lines. (codecov-pr:227, https://github.com/casonk/clockwork/pull/227#issuecomment-7014552715) Done 2026-12-23.
 

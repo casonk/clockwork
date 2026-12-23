@@ -1090,7 +1090,11 @@ def manage_page():
         "rendered": len(rendered),
         "rendered_size": _format_size(sum(p.stat().st_size for p in rendered)),
         "failed": len(upscale.load_failed()),
+        "stall": upscale.stall_note(),
     }
+    if ai["stall"]:
+        since = datetime.datetime.fromtimestamp(ai["stall"]["since"])
+        ai["stall"]["since_text"] = since.strftime("%a %d %b %H:%M")
     return render_template(
         "library-manage.html",
         attention=attention,

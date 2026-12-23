@@ -903,3 +903,12 @@ def test_no_height_or_no_catalog_means_no_frame_rate_offer_or_advice(library, pr
     assert pages._smooth_states({"source": str(source), "height": None}, media, {}) == []
     monkeypatch.setattr(pages, "_catalog", lambda: None)
     assert pages._title_advice({"source": str(source)}) is None
+
+
+def test_the_manage_page_reports_a_stalled_upscaler(client, ai_files, monkeypatch):
+    assert "not making progress" not in client.get("/library/manage").get_data(as_text=True)
+    monkeypatch.setattr(
+        ai_files, "stall_note", lambda: {"attempts": 40, "since": 0.0, "title": "Seven"}
+    )
+    html = client.get("/library/manage").get_data(as_text=True)
+    assert "not making progress" in html and "40 attempts" in html and "Seven" in html

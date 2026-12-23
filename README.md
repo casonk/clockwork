@@ -512,6 +512,9 @@ starting new renders when free space on the library disk would fall below
 `CLOCKWORK_UPSCALE_MIN_FREE_GB` (default 1000) and rechecks hourly; failures
 are listed in `config/media-library-upscale-failed.json` and skipped.
 
+If five or more render attempts in a row save nothing over six hours or longer, the upscaler logs a
+warning and **Library → Manage** shows it as stalled. Any attempt that saves a chunk clears it.
+
 Rendering is chunked. One decoder streams the whole video, and the output is
 encoded in chunks of whole 6-second streaming segments, each sized for about
 `CLOCKWORK_UPSCALE_CHUNK_WORK_SECONDS` (60) of GPU work. New chunks and their

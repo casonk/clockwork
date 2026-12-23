@@ -77,6 +77,11 @@ STATUS_FILE = Path(
         Path.home() / ".cache" / "clockwork" / "upscale-status.json",
     )
 )
+# Render attempts in a row that saved nothing; with enough of them over enough time the
+# upscaler is reported as stalled. A single busy evening or one long pause is neither.
+STALL_FILE = STATUS_FILE.with_name("upscale-stall.json")
+STALL_ATTEMPTS = 5
+STALL_SECONDS = 6 * 3600
 PAUSE_FILE = Path(
     os.environ.get(
         "CLOCKWORK_UPSCALE_PAUSE_FILE",
@@ -1027,6 +1032,54 @@ def write_status(status: dict[str, Any], path: Path = STATUS_FILE) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({**status, "updated_at": time.time()}))
     tmp.replace(path)
+
+
+def _load_stall(path: Path) -> dict[str, Any]:
+    try:
+        entry = json.loads(path.read_text())
+        return {
+            "attempts": int(entry["attempts"]),
+            "since": float(entry["since"]),
+            "title": str(entry.get("title", "")),
+            "reported": bool(entry.get("reported")),
+        }
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def stall_note(now: float | None = None, path: Path | None = None) -> dict[str, Any] | None:
+    """What to report when render attempts have saved nothing for too long, else None."""
+    entry = _load_stall(path or STALL_FILE)
+    now = time.time() if now is None else now
+    if not entry or entry["attempts"] < STALL_ATTEMPTS or now - entry["since"] < STALL_SECONDS:
+        return None
+    return {key: entry[key] for key in ("attempts", "since", "title")}
+
+
+def note_attempt(
+    progressed: bool, title: str, now: float | None = None, path: Path | None = None
+) -> None:
+    """Count a render attempt that saved nothing; one that saved something clears the count."""
+    path = path or STALL_FILE
+    now = time.time() if now is None else now
+    try:
+        if progressed:
+            path.unlink(missing_ok=True)
+            return
+        entry = _load_stall(path) or {"attempts": 0, "since": now, "reported": False}
+        entry.update(attempts=entry["attempts"] + 1, title=title)
+        stalled = entry["attempts"] >= STALL_ATTEMPTS and now - entry["since"] >= STALL_SECONDS
+        if stalled and not entry["reported"]:
+            entry["reported"] = True
+            print(
+                f"warning: no render has saved anything in {entry['attempts']} attempts over "
+                f"{(now - entry['since']) / 3600:.0f} h (last: {title})",
+                file=sys.stderr,
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(path, entry)
+    except OSError as exc:
+        print(f"could not record render progress: {exc}", file=sys.stderr)
 
 
 def load_failed(path: Path | None = None) -> dict[str, str]:
@@ -2492,6 +2545,7 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
         base["scratch_free_gb"] = round(free_bytes(existing_ancestor(WORK_DIR)) / 1024**3)
         base["scratch_min_free_gb"] = WORK_MIN_FREE_GB
         if not jobs:
+            STALL_FILE.unlink(missing_ok=True)  # nothing waits, so nothing is stuck
             write_status({**base, "state": "done"})
             if once:
                 return 0
@@ -2527,8 +2581,11 @@ def run(root: Path, db: Path, min_free_gb: float, *, once: bool = False) -> int:
             waited = time.time() - waiting_since.setdefault(job.key, time.time())
             along = {"watched": True} if watched else {}
             result = ecu.run_render(priority, root, db, min_free_gb, job.key, waited, **along)
-            if result == 0 or saved_chunks(job.output) > kept:
+            saved = saved_chunks(job.output) > kept
+            if result == 0 or saved:
                 waiting_since.pop(job.key, None)
+            # A finished render has no chunks left; its output is the progress.
+            note_attempt(saved or job.output.exists(), job.title)
             if result == ecu.REQUEUED:
                 if once:
                     break

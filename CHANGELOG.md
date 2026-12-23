@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The AI upscaler reports a stall (journal warning and a notice on Library → Manage) when five or more render
+  attempts in a row save nothing over six hours or longer.
+
 - The phone top bar uses short names: Find for Search and Sys for System, beside Ops.
 - CI uploads the wheel and sdist (kept 14 days) when the packaged files change.
 
