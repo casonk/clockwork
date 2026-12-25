@@ -105,6 +105,7 @@ def test_playlist_items_reads_the_2026_item_shape_and_skips_local_and_unsupporte
             {"track": {"id": EPISODE, "type": "episode", "name": "Ep", "show": {"name": "Pod"}}},
             {"item": {"id": ALBUM, "type": "track", "name": "Local", "is_local": True}},
             {"item": None},
+            {"item": {"id": TRACK, "type": "track", "name": "   "}},
         ],
         "next": None,
     }
