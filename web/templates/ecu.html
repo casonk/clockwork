@@ -49,6 +49,21 @@
     {% endif %}
   </section>
   <section>
+    <h2>Queued jobs</h2>
+    {% if ecu.submitted %}
+    <table>
+      <thead><tr><th>Job</th><th>State</th><th>Priority</th><th>Command</th><th>Waiting on</th></tr></thead>
+      <tbody>
+      {% for job in ecu.submitted %}
+        <tr><td>{{ job.id }}</td><td>{{ job.status }}</td><td>{{ job.priority }}</td><td>{{ job.command | join(' ') }}</td><td>{{ job.blocked or '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No submitted jobs.</p>
+    {% endif %}
+  </section>
+  <section>
     <h2>GPU</h2>
     {% if ecu.gpu %}
     <dl>
