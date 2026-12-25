@@ -15,7 +15,9 @@ SOURCE = (
 # Colours that do not belong to a theme: shadows and scrims are black in every theme, and
 # a video stage is black by design.
 NEUTRAL = re.compile(r"rgba\(0,\s*0,\s*0,[^)]*\)|#000\b")
-LITERAL = re.compile(r"(?<![\w&/])#[0-9a-fA-F]{6}\b|(?<![\w&/])#[0-9a-fA-F]{3}\b(?=[;\s,)}\"'])")
+LITERAL = re.compile(
+    r"(?<![\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b|(?<![\w&/])#[0-9a-fA-F]{3,4}\b(?=[;\s,)}\"'])"
+)
 # Categorical hues (grocery types, reset buttons) enter a page only as --hue, mixed with tokens.
 HUE = re.compile(r"--hue:\s*#[0-9a-fA-F]{6}")
 
