@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The machine load page lists queued and running `ecu submit` jobs with their priority.
 - `/to-tradility` has Tradility's current page: the new indicators, session VWAP, the read-only option chain,
   replacing an open Schwab order, dollar-sized ladder rungs and cancelling a whole ladder. Clockwork forwards the
   new reads and `batch/cancel` to the trader service, which still enforces the policy and the typed phrase.
