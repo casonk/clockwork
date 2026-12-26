@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New `/files` page: browse this machine, choose which folders `/search` indexes (through `intake library`) and open
+  photos, videos and documents, with thumbnails. In intake's writable folders it can upload, create folders, rename,
+  move and trash (restorable, never a permanent delete). `/search` gains a Photos & files source.
+
 - Changing between converted qualities in the library player keeps what is already downloaded; the new
   quality starts where the read-ahead ends.
 - The library player shows how far it has read ahead, the download speed against what the video needs and

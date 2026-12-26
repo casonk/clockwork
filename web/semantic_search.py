@@ -1,4 +1,4 @@
-"""The /search page: one semantic query over the intake mail index and OCR'd scans.
+"""The /search page: one semantic query over the intake mail index, OCR'd scans and library files.
 
 Clockwork holds no mail or scan data and no vectors. Each query runs the ``intake search --json``
 command of the sibling intake checkout (local embedding model, read-only) and passes its result
@@ -29,16 +29,18 @@ except ModuleNotFoundError:
 
 bp = Blueprint("semantic_search", __name__)
 
-SOURCES = ("mail", "ocr")
+SOURCES = ("mail", "ocr", "files")
 MAX_QUERY = 300
 MAX_LIMIT = 50
 TIMEOUT_SECONDS = 120  # the first query after a cold start loads the embedding model
 # The vector store is a single-process file, so queries are served one at a time.
 _ONE_AT_A_TIME = threading.Lock()
 FIELDS = ("source", "score", "date", "label", "where", "gone", "excerpt", "id", "url")
-ITEM_SOURCES = ("mail", "receipts", "letters", "documents")
+ITEM_SOURCES = ("mail", "receipts", "letters", "documents", "files")
 ITEM_ID = re.compile(r"[0-9]{1,30}")
 MAX_TEXT = 400_000  # characters of one record sent to the page
+PICTURED = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".heif", ".tif", ".tiff")
+PICTURED += (".mp4", ".mov", ".m4v")
 
 
 def command() -> Path | None:
@@ -69,6 +71,8 @@ def clean(document: dict) -> dict:
         # A link is only ever followed to a secure address, never a script or local file.
         if not str(shown["url"] or "").startswith("https://"):
             shown["url"] = ""
+        if row.get("source") == "files" and str(row.get("path", "")).lower().endswith(PICTURED):
+            shown["thumb"] = _files().thumb_link(str(row["path"]))
         results.append(shown)
     skipped = document.get("skipped") if isinstance(document.get("skipped"), dict) else {}
     return {"results": results, "skipped": {str(k): str(v)[:300] for k, v in skipped.items()}}
@@ -91,7 +95,7 @@ def api():
         return _json(400, {"error": f"limit must be 1 to {MAX_LIMIT}"})
     sources = [s for s in request.args.getlist("source") if s]
     if any(s not in SOURCES for s in sources):
-        return _json(400, {"error": "source must be mail or ocr"})
+        return _json(400, {"error": "source must be mail, ocr or files"})
     exe = command()
     if exe is None:
         return _json(503, {"error": "the intake command is not set up (see integrations)"})
@@ -149,7 +153,24 @@ def clean_item(document: dict) -> dict:
         "translation": str(document.get("translation", ""))[:MAX_TEXT],
         "url": url if url.startswith("https://") else "",
         "notes": [str(n)[:300] for n in document.get("notes", [])],
+        "view": _view(document),
+        "file_type": str(document.get("file_type", "")),
     }
+
+
+def _view(document: dict) -> str:
+    """A signed address for a library file intake says may be opened here."""
+    if document.get("source") != "files" or not document.get("path"):
+        return ""
+    return _files().link(str(document["path"]))
+
+
+def _files():
+    try:
+        from web import files_browser  # noqa: PLC0415 - it imports this module
+    except ModuleNotFoundError:
+        import files_browser  # noqa: PLC0415
+    return files_browser
 
 
 @bp.get("/search/item")
