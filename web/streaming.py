@@ -609,29 +609,33 @@ class StreamManager:
             self.housekeeping()
 
 
-def subtitle_vtt(source: Path, stream_index: int, runner=subprocess.run) -> str:
-    """Extract one embedded text subtitle stream as WebVTT."""
-    result = runner(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-i",
-            str(source),
-            "-map",
-            f"0:s:{stream_index}",
-            "-f",
-            "webvtt",
-            "-",
-        ],  # fmt: skip
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else "WEBVTT\n\n"
+def subtitle_vtt(
+    source: Path, stream_index: int, runner=subprocess.run, cache_dir: Path | None = None
+) -> str | None:
+    """One embedded text subtitle stream as WebVTT, or None when it cannot be extracted.
+
+    Extraction reads the whole video, which takes many seconds for a film on a hard disk, so
+    the result is kept until the file changes.
+    """
+    stat = source.stat()
+    identity = f"{source}|{stat.st_size}|{stat.st_mtime}|{stream_index}"
+    directory = (cache_dir or CACHE_DIR) / "subtitles"
+    cached = directory / f"{hashlib.sha256(identity.encode()).hexdigest()[:24]}.vtt"
+    if cached.is_file():
+        return cached.read_text(encoding="utf-8")
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(source)]
+    command += ["-map", f"0:s:{stream_index}", "-f", "webvtt", "-"]
+    try:
+        result = runner(command, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        return None
+    if result.returncode != 0:
+        return None
+    directory.mkdir(parents=True, exist_ok=True)
+    partial = cached.with_suffix(f".{threading.get_ident()}.tmp")
+    partial.write_text(result.stdout, encoding="utf-8")
+    partial.replace(cached)
+    return result.stdout
 
 
 _MANAGER: StreamManager | None = None
