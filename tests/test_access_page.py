@@ -1,6 +1,7 @@
 """The /access page shows the access watch state and warns when collection fails."""
 
 import json
+import logging
 import os
 import time
 
@@ -42,6 +43,29 @@ def test_page_lists_identities_alerts_and_grouped_failures(tmp_path, monkeypatch
 def test_labels_replace_names(tmp_path, monkeypatch):
     use(tmp_path, monkeypatch, STATE, labels={"0123456789abcdef": "My phone"})
     assert access.load()[0]["identities"][0]["name"] == "My phone"
+
+
+def test_default_state_path_uses_xdg_state_home(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLOCKWORK_ACCESS_STATE", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert access.state_file() == tmp_path / "wiring-harness" / "access-watch" / "state.json"
+
+
+def test_display_name_masks_wireguard_peers_and_handles_missing_names():
+    assert access.display_name("wireguard", "0123456789abcdef", {}) == "Peer 01234567…"
+    assert access.display_name("ssh", "", {}) == "(no name)"
+
+
+def test_invalid_labels_object_is_ignored_and_logged(tmp_path, monkeypatch, caplog):
+    use(tmp_path, monkeypatch, STATE)
+    (tmp_path / "labels.json").write_text("[]")
+
+    with caplog.at_level(logging.WARNING, logger=access.__name__):
+        document, problems = access.load()
+
+    assert document["identities"][0]["name"] == "phone"
+    assert problems == []
+    assert "cannot read access labels" in caplog.text
 
 
 def test_stale_and_unreadable_sources_raise_the_popup(tmp_path, monkeypatch):
