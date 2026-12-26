@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `/access` shows who has connected to this host, recent alerts and recent failures, read from wiring-harness
+  access watch.
 - New `/files` page: browse this machine, choose which folders `/search` indexes (through `intake library`) and open
   photos, videos and documents, with thumbnails. In intake's writable folders it can upload, create folders, rename,
   move and trash (restorable, never a permanent delete). `/search` gains a Photos & files source.

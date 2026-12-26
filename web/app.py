@@ -56,6 +56,7 @@ from clockwork.render import (
 
 try:
     from web import (
+        access,
         book_catalog,
         code_age,
         code_triage,
@@ -92,6 +93,7 @@ try:
         select_next_run,
     )
 except ModuleNotFoundError:
+    import access
     import book_catalog
     import code_age
     import code_triage
@@ -366,6 +368,7 @@ app.register_blueprint(personal_library)
 app.register_blueprint(tradility_orders.bp)
 app.register_blueprint(finances.bp)
 app.register_blueprint(semantic_search.bp)
+app.register_blueprint(access.bp)
 app.register_blueprint(files_browser.bp)
 app.config["TRADILITY_HOLDINGS_FILE_FN"] = lambda: HOLDINGS_AGGREGATE_FILE
 
@@ -10757,6 +10760,16 @@ def _load_portal_groups(apply_labels: bool = True) -> list[tuple[str, list[dict]
             "hostname": "",
             "access_mode": "shared-mtls",
             "icon": "🔎",
+        }
+    )
+    groups["Clockwork"].append(
+        {
+            "name": "clockwork-access",
+            "display": "Access",
+            "url": "/access",
+            "hostname": "",
+            "access_mode": "shared-mtls",
+            "icon": "🛡️",
         }
     )
     groups["Clockwork"].append(

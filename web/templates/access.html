@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1, user-scalable=yes">
+  <title>Access — Clockwork</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: var(--font-size); min-height: 100vh; }
+    main { max-width: 70rem; margin: 0 auto; padding: 16px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+    h1 { font-size: 18px; }
+    h2 { font-size: 15px; margin-bottom: 8px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
+    .warning { border-color: var(--yellow); background: var(--yellow-dim); }
+    .muted { color: var(--muted); }
+    .popup { position: fixed; z-index: 120; right: .8rem; bottom: .8rem; left: .8rem; max-width: 30rem; margin-left: auto;
+             max-height: 45vh; overflow: auto; background: var(--surface); border: 1px solid var(--yellow);
+             border-radius: 10px; padding: 12px 3rem 12px 14px; }
+    .popup ul { padding-left: 18px; }
+    .popup button { position: absolute; top: .2rem; right: .2rem; width: 2.75rem; height: 2.75rem; border: 0;
+                    background: none; color: var(--muted); font-size: 22px; cursor: pointer; }
+    [hidden] { display: none !important; }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    td.time, td.num { white-space: nowrap; font-family: var(--mono); }
+    .detail { color: var(--muted); font-size: 11px; font-family: var(--mono); overflow-wrap: anywhere; min-width: 13rem; }
+  </style>
+  {% include "_theme_head.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='site-nav.css') }}">
+</head>
+<body>
+{% include "_site_nav.html" %}
+<main>
+  <h1>Access</h1>
+  <p class="muted">Who has connected to this host. Recorded by access watch; this page only reads it.</p>
+  {% for problem in problems %}<p class="card warning">{{ problem }}</p>{% endfor %}
+  {% if access %}
+  <section class="card">
+    <h2>Familiar identities</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Name</th><th>Via</th><th>From</th><th>Last seen</th><th>First seen</th><th>Count</th></tr></thead>
+      <tbody>
+      {% for row in access.identities %}
+        <tr><td>{{ row.name }}<div class="detail">{{ row.detail }}</div></td><td>{{ row.kind }}</td><td>{{ row.where }}</td>
+          <td class="time">{{ row.last }}</td><td class="time">{{ row.first }}</td><td class="num">{{ row.count }}</td></tr>
+      {% else %}
+        <tr><td colspan="6" class="muted">None yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>Recent alerts</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Raised</th><th>Alert</th></tr></thead>
+      <tbody>
+      {% for row in access.alerts %}
+        <tr><td class="time">{{ row.when }}</td><td>{{ row.text }}</td></tr>
+      {% else %}
+        <tr><td colspan="2" class="muted">None recorded.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>Recent failures</h2>
+    <p class="muted">From the last 200 refused connections.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>From</th><th>Via</th><th>As</th><th>Last</th><th>Count</th></tr></thead>
+      <tbody>
+      {% for row in access.failures %}
+        <tr><td>{{ row.address }}</td><td>{{ row.kind }}</td><td>{{ row.who }}</td><td class="time">{{ row.last }}</td><td class="num">{{ row.count }}</td></tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">None recorded.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+</main>
+{% if problems %}
+<div class="popup" id="popup" role="alert" hidden><button type="button" id="popup-close" aria-label="Close">×</button>
+  <ul id="popup-body">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul></div>
+<script>
+  (() => {
+    const popup = document.getElementById('popup');
+    const text = document.getElementById('popup-body').textContent;
+    let closed = false;
+    try { closed = sessionStorage.getItem('access-popup') === text; } catch (e) {}
+    popup.hidden = closed;
+    document.getElementById('popup-close').addEventListener('click', () => {
+      popup.hidden = true;
+      try { sessionStorage.setItem('access-popup', text); } catch (e) {}
+    });
+  })();
+</script>
+{% endif %}
+</body>
+</html>
