@@ -497,6 +497,23 @@
   window.addEventListener('resize', () => { if (FS) { placeFs(); if (FS.id === 'chart-card') drawChart(); } });
   const popOut = (query, name) => window.open(`${window.location.pathname}?${query}`, name, 'popup=yes,width=1240,height=900,resizable=yes,scrollbars=yes');
 
+  // The hover box sits beside the pointer's line, never over it: to the right, else to the left, else
+  // (a narrow screen, near the middle) outside the chart, above it when the window has room.
+  function placeTip(tip, wrap, x, pointer) {
+    const GAP = 14, from = Math.min(x, pointer), to = Math.max(x, pointer); // the line snaps to a point
+    tip.style.left = '0px'; tip.style.top = '0px';
+    const w = tip.offsetWidth, h = tip.offsetHeight, W = wrap.clientWidth;
+    let left = to + GAP, top = 0;
+    if (left + w > W) left = from - GAP - w;
+    if (left < 0) {
+      left = Math.max(0, Math.min(W - w, x - w / 2));
+      const nav = document.querySelector('.cw-site-nav');
+      const clear = wrap.getBoundingClientRect().top - (nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0);
+      top = clear >= h + 4 ? -h - 4 : wrap.clientHeight + 4;
+    }
+    tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  }
+
   /* ---- one account's balance history ---- */
   function mountHistoryChart(box, pts, height) {
     box.innerHTML = '<div class="chart-wrap hist"><svg class="chart" role="img" aria-label="Balance history"></svg><div class="tip" hidden></div></div>';
@@ -533,8 +550,7 @@
         : `<div class="muted">Rebuilt from order history${pt.adjustment ? ' (' + (pt.adjustment < 0 ? '−' : '+') + esc(money(Math.abs(pt.adjustment), true)) + ' to meet statements)' : ''}</div>`;
       tip.innerHTML = `<b class="money">${esc(money(pt.balance, true))}</b><span class="muted">${esc(dayName(pt.as_of))}</span>${how}`;
       tip.hidden = false;
-      const w = tip.offsetWidth, left = (cx / g.W) * wrap.clientWidth;
-      tip.style.left = Math.max(0, Math.min(wrap.clientWidth - w, left - w / 2)) + 'px';
+      placeTip(tip, wrap, (cx / g.W) * wrap.clientWidth, ev.clientX - wrap.getBoundingClientRect().left);
     };
     const leave = () => { tip.hidden = true; const c = svg.querySelector('.cross'); if (c) c.setAttribute('hidden', ''); };
     svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
@@ -723,8 +739,7 @@
         <div class="row"><span>Cash</span><span class="money">${esc(money(p.cash))}</span></div>
         <div class="row"><span>Credit</span><span class="money">${esc(money(p.cred))}</span></div>`;
       tip.hidden = false;
-      const w = tip.offsetWidth, left = (cx / g.W) * wrap.clientWidth;
-      tip.style.left = Math.max(0, Math.min(wrap.clientWidth - w, left - w / 2)) + 'px';
+      placeTip(tip, wrap, (cx / g.W) * wrap.clientWidth, ev.clientX - wrap.getBoundingClientRect().left);
     };
     const leave = () => { tip.hidden = true; ['cross', 'dot'].forEach((i) => { const e = $(i); if (e) e.setAttribute('hidden', ''); }); };
     svg.addEventListener('pointermove', move);
