@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Subtitles taken from inside a video are kept after the first extraction, and the player asks again when
+  they fail to load.
 - Changing between converted qualities in the library player keeps what is already downloaded; the new
   quality starts where the read-ahead ends.
 - The library player shows how far it has read ahead, the download speed against what the video needs and

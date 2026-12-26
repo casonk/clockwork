@@ -416,3 +416,22 @@ def test_a_growing_render_keeps_its_session_and_learns_the_new_length(tmp_path):
     again = manager.session(listing)
     assert again is first and again.info.duration == 48.0
     assert (again.directory / "seg_0.ts").exists()  # earlier segments stay valid
+
+
+def test_subtitles_are_extracted_once_and_failures_are_not_kept(tmp_path):
+    video = tmp_path / "film.mkv"
+    video.write_bytes(b"x")
+    results = [(1, ""), (0, "WEBVTT\n\ncue\n")]
+    calls = []
+
+    def runner(command, **_kwargs):
+        calls.append(command)
+        code, output = results.pop(0)
+        return streaming.subprocess.CompletedProcess(command, code, output, "")
+
+    def extract():
+        return streaming.subtitle_vtt(video, 0, runner=runner, cache_dir=tmp_path / "cache")
+
+    assert extract() is None
+    assert extract() == extract() == "WEBVTT\n\ncue\n"
+    assert len(calls) == 2
