@@ -52,7 +52,7 @@
       history.back();
     }
   });
-  const ORIGIN = { stored: 'Full message, saved locally', mailbox: 'Full message, read from the mailbox', excerpt: 'Saved excerpt', ocr: 'Text read from the scan' };
+  const ORIGIN = { stored: 'Full message, saved locally', mailbox: 'Full message, read from the mailbox', excerpt: 'Saved excerpt', ocr: 'Text read from the scan', file: 'Text in the file' };
 
   function fail(text) {
     $('title').textContent = 'Could not open this result';
@@ -87,10 +87,24 @@
     $('text').textContent = data.text || '(nothing saved)';
     $('text-card').hidden = false;
     if (data.translation) { $('trans').textContent = data.translation; $('trans-card').hidden = false; }
+    if (typeof data.view === 'string' && data.view.startsWith('/files/open?')) {
+      if (data.file_type === 'image' || data.file_type === 'video') {
+        const media = document.createElement(data.file_type === 'image' ? 'img' : 'video');
+        media.src = data.view;
+        media.controls = true;
+        media.style.maxWidth = '100%';
+        $('title').after(media);
+      }
+      const v = document.createElement('a');
+      v.href = data.view; v.target = '_blank'; v.rel = 'noopener';
+      v.textContent = 'View the file ↗';
+      $('links-card').append(v);
+      $('links-card').hidden = false;
+    }
     if (typeof data.url === 'string' && data.url.startsWith('https://')) {
       const a = document.createElement('a');
       a.href = data.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      a.textContent = data.source === 'mail' ? 'Open in Gmail ↗' : 'Open the scan ↗';
+      a.textContent = data.source === 'mail' ? 'Open in Gmail ↗' : data.source === 'files' ? 'Open the file ↗' : 'Open the scan ↗';
       $('links-card').append(a);
       $('links-card').hidden = false;
     }
