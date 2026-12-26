@@ -4,6 +4,7 @@
 
 - `/access` shows who has connected to this host, recent alerts and recent failures, read from wiring-harness
   access watch.
+- Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
 - Subtitles taken from inside a video are kept after the first extraction, and the player asks again when
   they fail to load.
 - Changing between converted qualities in the library player keeps what is already downloaded; the new
