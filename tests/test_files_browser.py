@@ -141,6 +141,18 @@ def test_status_and_trash_pass_on_only_known_fields(client, monkeypatch) -> None
     ]
 
 
+def test_a_listing_passes_on_only_known_folder_fields(client, monkeypatch) -> None:
+    folder = {"name": "Pictures", "path": "/mnt/pictures", "mark": "include", "extra": "no"}
+    answer(
+        monkeypatch,
+        {"folders": [folder], "files": [], "parent": None, "path": "", "total": 1},
+    )
+
+    shown = client.get("/api/files").get_json()["folders"]
+
+    assert shown == [{"name": "Pictures", "path": "/mnt/pictures", "mark": "include", "state": ""}]
+
+
 def test_a_failed_start_is_reported(client, monkeypatch) -> None:
     def refuse(argv, **kwargs):
         raise OSError("no")

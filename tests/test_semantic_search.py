@@ -230,3 +230,8 @@ def test_the_web_modules_import_when_run_from_the_web_directory(monkeypatch, nam
     spec.loader.exec_module(module)
     found = module.semantic_search if name == "app.py" else module
     assert found.integrations.__name__ == "integrations"
+    if name == "semantic_search.py":
+        monkeypatch.setitem(
+            sys.modules, "files_browser", type("Files", (), {"link": staticmethod(str)})()
+        )
+        assert found._view({"source": "files", "path": "/mnt/picture.jpg"}) == "/mnt/picture.jpg"
