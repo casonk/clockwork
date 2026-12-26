@@ -305,6 +305,17 @@ def test_the_page_renders_on_a_phone_without_overflow_or_script_errors():
         page.uncheck("#with-cash")
         assert page.evaluate("document.documentElement.scrollWidth <= 390")
 
+        # the range buttons sit on the chart, usable without opening the filters
+        assert page.locator("#presets button[data-p='all']").get_attribute("aria-pressed") == "true"
+        SEEN.clear()
+        page.click("#presets button[data-p='6m']")
+        page.wait_for_timeout(500)
+        assert "from=2026-05" in [u for u in SEEN if "/networth" in u][-1]
+        assert page.locator("#presets button[data-p='6m']").get_attribute("aria-pressed") == "true"
+        assert page.evaluate("document.documentElement.scrollWidth <= 390")
+        page.click("#presets button[data-p='all']")
+        page.wait_for_timeout(500)
+
         # accounts and dates are chosen, not preset
         page.click("#filters > summary")
         assert "3 of 4 accounts" in page.inner_text(
@@ -499,6 +510,7 @@ def test_daily_mode_draws_a_line_per_day_and_marks_only_real_points_on_an_accoun
             assert "or more" not in page.inner_text(
                 "#chart-legend"
             )  # growth signals are for months
+            page.locator("#chart").scroll_into_view_if_needed()
             box = page.locator("#chart").bounding_box()
             page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + 90)
             page.wait_for_selector("#tip:not([hidden])")
