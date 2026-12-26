@@ -188,9 +188,6 @@
         <label>From <input type="month" id="from" aria-label="From month"></label>
         <label>To <input type="month" id="to" aria-label="To month"></label>
       </div>
-      <div class="seg" id="presets" role="group" aria-label="Date shortcuts">
-        <button type="button" data-p="1y">1Y</button><button type="button" data-p="3y">3Y</button><button type="button" data-p="ytd">YTD</button><button type="button" data-p="all">All</button>
-      </div>
       <div class="tools" id="tools">
         <button type="button" class="tool" data-act="counted">Counted accounts</button>
         <button type="button" class="tool" data-act="none">None</button>
@@ -207,6 +204,11 @@
       <button type="button" class="pop" id="pop-chart" aria-label="Open the chart in its own window" title="Open in its own window (resizable, keeps the top bar and theme)">⧉</button>
       <button type="button" class="pop fs-close" id="fs-close" aria-label="Close full screen" title="Close (Esc)">✕</button>
     </div></div>
+    <div class="toolbar">
+      <div class="seg" id="presets" role="group" aria-label="Time range">
+        <button type="button" data-p="6m">6M</button><button type="button" data-p="1y">1Y</button><button type="button" data-p="3y">3Y</button><button type="button" data-p="ytd">YTD</button><button type="button" data-p="all">All</button>
+      </div>
+    </div>
     <div class="toolbar">
       <div class="seg" id="view" role="group" aria-label="Chart view">
         <button type="button" data-v="total" aria-pressed="true">Total</button>
@@ -340,12 +342,19 @@
   }
 
   /* ---- filters ---- */
+  // The first month each range button shows; '' is the start of the history.
+  function presetFrom(p) {
+    const [y, m] = state.bounds.last.split('-').map(Number);
+    const back = (n) => { const t = y * 12 + (m - 1) - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+    return p === '6m' ? back(5) : p === '1y' ? back(11) : p === '3y' ? back(35) : p === 'ytd' ? `${y}-01` : '';
+  }
   function renderFilters() {
     const n = displayed().length;
     $('filters-summary').textContent = `${n} of ${state.all.length} accounts · ${state.from ? monthLabel(state.from) : 'start'} – ${state.to ? monthLabel(state.to) : 'now'}`;
     $('from').value = state.from; $('to').value = state.to;
     if (state.bounds.first) { $('from').min = $('to').min = state.bounds.first; $('from').max = $('to').max = state.bounds.last; }
     $('show-out').checked = state.showOut;
+    [...$('presets').children].forEach((c) => c.setAttribute('aria-pressed', String(!!state.bounds.last && !state.to && state.from === presetFrom(c.dataset.p))));
     const groups = GROUP_ORDER.map((cat) => {
       const list = state.all.filter((a) => a.category === cat && (state.showOut || a.counted || isSelected(a)) && (a.balance !== 0 || a.counted));
       if (!list.length) return '';
@@ -392,10 +401,8 @@
     $('to').addEventListener('change', (e) => { state.to = e.target.value; changed(); });
     $('presets').addEventListener('click', (e) => {
       const p = e.target.closest('button')?.dataset.p; if (!p || !state.bounds.last) return;
-      const last = state.bounds.last, [y, m] = last.split('-').map(Number);
-      const back = (n) => { const t = y * 12 + (m - 1) - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
       state.to = '';
-      state.from = p === '1y' ? back(11) : p === '3y' ? back(35) : p === 'ytd' ? `${y}-01` : '';
+      state.from = presetFrom(p);
       changed();
     });
   }
@@ -490,6 +497,23 @@
   window.addEventListener('resize', () => { if (FS) { placeFs(); if (FS.id === 'chart-card') drawChart(); } });
   const popOut = (query, name) => window.open(`${window.location.pathname}?${query}`, name, 'popup=yes,width=1240,height=900,resizable=yes,scrollbars=yes');
 
+  // The hover box sits beside the pointer's line, never over it: to the right, else to the left, else
+  // (a narrow screen, near the middle) outside the chart, above it when the window has room.
+  function placeTip(tip, wrap, x, pointer) {
+    const GAP = 14, from = Math.min(x, pointer), to = Math.max(x, pointer); // the line snaps to a point
+    tip.style.left = '0px'; tip.style.top = '0px';
+    const w = tip.offsetWidth, h = tip.offsetHeight, W = wrap.clientWidth;
+    let left = to + GAP, top = 0;
+    if (left + w > W) left = from - GAP - w;
+    if (left < 0) {
+      left = Math.max(0, Math.min(W - w, x - w / 2));
+      const nav = document.querySelector('.cw-site-nav');
+      const clear = wrap.getBoundingClientRect().top - (nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0);
+      top = clear >= h + 4 ? -h - 4 : wrap.clientHeight + 4;
+    }
+    tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  }
+
   /* ---- one account's balance history ---- */
   function mountHistoryChart(box, pts, height) {
     box.innerHTML = '<div class="chart-wrap hist"><svg class="chart" role="img" aria-label="Balance history"></svg><div class="tip" hidden></div></div>';
@@ -526,8 +550,7 @@
         : `<div class="muted">Rebuilt from order history${pt.adjustment ? ' (' + (pt.adjustment < 0 ? '−' : '+') + esc(money(Math.abs(pt.adjustment), true)) + ' to meet statements)' : ''}</div>`;
       tip.innerHTML = `<b class="money">${esc(money(pt.balance, true))}</b><span class="muted">${esc(dayName(pt.as_of))}</span>${how}`;
       tip.hidden = false;
-      const w = tip.offsetWidth, left = (cx / g.W) * wrap.clientWidth;
-      tip.style.left = Math.max(0, Math.min(wrap.clientWidth - w, left - w / 2)) + 'px';
+      placeTip(tip, wrap, (cx / g.W) * wrap.clientWidth, ev.clientX - wrap.getBoundingClientRect().left);
     };
     const leave = () => { tip.hidden = true; const c = svg.querySelector('.cross'); if (c) c.setAttribute('hidden', ''); };
     svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
@@ -716,8 +739,7 @@
         <div class="row"><span>Cash</span><span class="money">${esc(money(p.cash))}</span></div>
         <div class="row"><span>Credit</span><span class="money">${esc(money(p.cred))}</span></div>`;
       tip.hidden = false;
-      const w = tip.offsetWidth, left = (cx / g.W) * wrap.clientWidth;
-      tip.style.left = Math.max(0, Math.min(wrap.clientWidth - w, left - w / 2)) + 'px';
+      placeTip(tip, wrap, (cx / g.W) * wrap.clientWidth, ev.clientX - wrap.getBoundingClientRect().left);
     };
     const leave = () => { tip.hidden = true; ['cross', 'dot'].forEach((i) => { const e = $(i); if (e) e.setAttribute('hidden', ''); }); };
     svg.addEventListener('pointermove', move);

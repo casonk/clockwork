@@ -245,6 +245,24 @@ def test_the_page_renders_on_a_phone_without_overflow_or_script_errors():
         page.wait_for_selector("#tip:not([hidden])")
         assert "Investments" in page.inner_text("#tip") and "Step" in page.inner_text("#tip")
 
+        # the hover box never covers the pointer, wherever it is along the chart
+        for width in (390, 1100):
+            page.set_viewport_size({"width": width, "height": 800})
+            page.wait_for_timeout(200)
+            page.locator("#chart").scroll_into_view_if_needed()
+            box = page.locator("#chart").bounding_box()
+            for share in (0.05, 0.3, 0.5, 0.7, 0.95):
+                px, py = box["x"] + box["width"] * share, box["y"] + 40
+                page.mouse.move(px, py)
+                t = page.locator("#tip").bounding_box()
+                inside = (
+                    t["x"] <= px <= t["x"] + t["width"] and t["y"] <= py <= t["y"] + t["height"]
+                )
+                assert not inside, (width, share, t)
+                assert t["x"] >= 0 and t["x"] + t["width"] <= width, (width, share, t)
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.wait_for_timeout(200)
+
         # trend rendering follows the pipeline's: signal-colored dots, a band, categories on request
         assert (
             page.locator("#chart .mk-green").count() >= 1
@@ -304,6 +322,17 @@ def test_the_page_renders_on_a_phone_without_overflow_or_script_errors():
         assert page.locator("#chart .mk").count() > 0 and page.locator("#cats-switch").is_visible()
         page.uncheck("#with-cash")
         assert page.evaluate("document.documentElement.scrollWidth <= 390")
+
+        # the range buttons sit on the chart, usable without opening the filters
+        assert page.locator("#presets button[data-p='all']").get_attribute("aria-pressed") == "true"
+        SEEN.clear()
+        page.click("#presets button[data-p='6m']")
+        page.wait_for_timeout(500)
+        assert "from=2026-05" in [u for u in SEEN if "/networth" in u][-1]
+        assert page.locator("#presets button[data-p='6m']").get_attribute("aria-pressed") == "true"
+        assert page.evaluate("document.documentElement.scrollWidth <= 390")
+        page.click("#presets button[data-p='all']")
+        page.wait_for_timeout(500)
 
         # accounts and dates are chosen, not preset
         page.click("#filters > summary")
@@ -499,6 +528,7 @@ def test_daily_mode_draws_a_line_per_day_and_marks_only_real_points_on_an_accoun
             assert "or more" not in page.inner_text(
                 "#chart-legend"
             )  # growth signals are for months
+            page.locator("#chart").scroll_into_view_if_needed()
             box = page.locator("#chart").bounding_box()
             page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + 90)
             page.wait_for_selector("#tip:not([hidden])")
