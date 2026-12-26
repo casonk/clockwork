@@ -168,6 +168,15 @@
     .pick-row .nm { overflow-wrap: anywhere; }
     .pick-row.head { font-weight: 700; }
     .pick-row .bal { color: var(--muted); font-size: 13px; white-space: nowrap; }
+    /* problem popup */
+    .popup { position: fixed; z-index: 120; right: .8rem; bottom: .8rem; left: .8rem; max-width: 30rem; margin-left: auto;
+             max-height: 45vh; overflow-y: auto; background: var(--surface); border: 2px solid var(--yellow); border-radius: 10px;
+             box-shadow: 0 .2rem 1rem rgba(0,0,0,.4); padding: 10px 3rem 10px 14px; font-size: 13px; }
+    .popup h3 { font-size: 13px; margin-top: 6px; }
+    .popup ul { padding-left: 18px; color: var(--muted); }
+    .popup button { position: absolute; top: .2rem; right: .2rem; width: 2.75rem; height: 2.75rem; border: 0; background: none;
+                    color: inherit; font-size: 1.5rem; cursor: pointer; }
+    body.popout .popup, body.fs-lock .popup { display: none; }
     .error-card { color: var(--red); font-size: 14px; }
     .skeleton { color: var(--muted); font-size: 14px; }
   </style>
@@ -243,6 +252,7 @@
   <section class="card"><h2>Accounts</h2><div id="accounts"></div></section>
   <section class="card"><h2>Data freshness</h2><div id="fresh"></div></section>
 </main>
+<div class="popup" id="popup" role="alert" hidden><button type="button" id="popup-close" aria-label="Close">×</button><div id="popup-body"></div></div>
 
 <script>
 (() => {
@@ -262,7 +272,7 @@
 
   const GROUP_LABELS = {invest: 'Investments', bank: 'Cash', crypt: 'Crypto', cred: 'Credit'};
   const GROUP_ORDER = ['invest', 'bank', 'crypt', 'cred'];
-  const state = {gran: 'month', view: 'total', meta: {}, summary: null, all: [], points: [], thresholds: {green: 0.05, red: -0.05}, cats: false, cash: true, open: new Set(), hist: new Map(),
+  const state = {gran: 'month', view: 'total', meta: {}, summary: null, all: [], sources: [], points: [], thresholds: {green: 0.05, red: -0.05}, cats: false, cash: true, open: new Set(), hist: new Map(),
                  mode: 'default', ids: new Set(), from: '', to: '', showOut: false, bounds: {first: '', last: ''}};
   const KEY = 'finances-filter';
   function loadPrefs() {
@@ -328,6 +338,33 @@
       try { localStorage.setItem('finances-hide', on ? '1' : '0'); } catch (e) {}
     };
   }
+
+  // Failed downloads and holes in the history, in a popup that stays closed (for this browser tab)
+  // until it has something different to say.
+  const POPUP_KEY = 'finances-popup';
+  const monthRuns = (months) => {
+    const runs = [];
+    months.forEach((m) => {
+      const run = runs[runs.length - 1];
+      if (run && ordOf(m) === ordOf(run[1]) + 1) run[1] = m; else runs.push([m, m]);
+    });
+    return runs.map(([a, b]) => (a === b ? monthName(a) : `${monthName(a)} – ${monthName(b)}`)).join(', ');
+  };
+  function renderPopup() {
+    const sel = displayed().filter((a) => a.balance !== 0);
+    const section = (title, items) => (items.length ? `<h3>${title}</h3><ul>${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
+    const html = section('Downloads that failed', state.sources.filter((s) => s.status !== 'success').map((s) => s.source))
+      + section('Months missing from the history', sel.filter((a) => (a.missing_months || []).length).map((a) => `${short(a.label)}: ${monthRuns(a.missing_months)}`))
+      + section('No report for over 45 days', sel.filter((a) => a.stale).map((a) => `${short(a.label)}: last ${dayName(a.as_of)}`));
+    $('popup-body').innerHTML = html;
+    let closed = false;
+    try { closed = sessionStorage.getItem(POPUP_KEY) === $('popup-body').textContent; } catch (e) {}
+    $('popup').hidden = !html || closed;
+  }
+  $('popup-close').addEventListener('click', () => {
+    $('popup').hidden = true;
+    try { sessionStorage.setItem(POPUP_KEY, $('popup-body').textContent); } catch (e) {}
+  });
 
   function renderNotice() {
     const el = $('notice');
@@ -411,7 +448,7 @@
     const sel = displayed();
     if (!sel.length) {
       state.summary = {change: {}}; state.points = [];
-      renderHero(); renderNotice(); drawChart(); renderMix(); renderAccounts(); return;
+      renderHero(); renderNotice(); renderPopup(); drawChart(); renderMix(); renderAccounts(); return;
     }
     const params = queryParams();
     const nwParams = new URLSearchParams(params);
@@ -421,7 +458,7 @@
       const [summary, nw] = await Promise.all([api('summary', params), api('networth', nwParams)]);
       state.summary = summary; state.points = nw.points; if (nw.thresholds) state.thresholds = nw.thresholds;
       state.meta = Object.fromEntries((nw.accounts || []).map((a) => [a.id, a]));
-      renderHero(); renderNotice(); drawChart(); renderMix(); renderAccounts();
+      renderHero(); renderNotice(); renderPopup(); drawChart(); renderMix(); renderAccounts();
     } catch (e) {
       $('hero').innerHTML = `<div class="error-card">Could not load finances: ${esc(e.message)}</div>`;
     }
@@ -887,6 +924,7 @@
       state.all = accts.accounts;
       state.bounds = every.points.length ? {first: every.points[0].month, last: every.points[every.points.length - 1].month} : state.bounds;
       if (state.mode === 'custom') { const known = new Set(state.all.map((a) => a.id)); state.ids = new Set([...state.ids].filter((i) => known.has(i))); }
+      state.sources = fresh.sources;
       renderFresh(fresh.sources);
       renderFilters();
       if (IS_POPOUT && QS.get('account')) { await showAccountPop(QS.get('account')); return; }
