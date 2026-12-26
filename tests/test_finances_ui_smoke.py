@@ -62,6 +62,7 @@ ACCOUNTS = [
     },
     {
         "id": "hunt-mma",
+        "missing_months": [],
         "label": "HUNT - Huntington Relationship MMA Account (-------4990)",
         "institution": "hunt",
         "category": "bank",
@@ -76,6 +77,7 @@ ACCOUNTS = [
     },
     {
         "id": "co-card",
+        "missing_months": ["2026-05", "2026-06", "2026-08"],
         "label": "CO - VentureOne Credit Card | World Elite Mastercard (***5653)",
         "institution": "co",
         "category": "cred",
@@ -232,6 +234,11 @@ def test_the_page_renders_on_a_phone_without_overflow_or_script_errors():
         page.set_content(html.replace("</head>", "<base href='http://localhost/'></head>"))
         page.wait_for_selector(".hero-value")
         assert "$379,571" in page.inner_text(".hero-value")
+        said = page.inner_text("#popup")
+        assert "bank/macu" in said and "bank/hunt" not in said
+        assert "May 2026 – Jun 2026, Aug 2026" in said and "(***6427): last" in said
+        page.click("#popup-close")
+        assert not page.locator("#popup").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= 390")
         assert "2 balances are older than 45 days" in page.inner_text("#notice")
         assert not page.locator("#cross").is_visible() and not page.locator("#dot").is_visible()
@@ -394,6 +401,7 @@ def test_axis_ticks_are_round_and_evenly_spaced_and_cards_pop_out():
             page.route("**/api/finances/**", route)
             page.goto(base + "/finances")
             page.wait_for_selector(".hero-value")
+            page.click("#popup-close")
 
             def number(label):
                 m = re.fullmatch(r"(−?)\$(\d+(?:\.\d+)?)([KM]?)", label)
@@ -515,6 +523,7 @@ def test_daily_mode_draws_a_line_per_day_and_marks_only_real_points_on_an_accoun
             page.route("**/api/finances/**", route)
             page.goto(base + "/finances")
             page.wait_for_selector(".hero-value")
+            page.click("#popup-close")
             assert page.locator("#chart .mk").count() > 0  # month-end: growth markers, as before
 
             SEEN.clear()
