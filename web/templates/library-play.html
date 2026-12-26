@@ -7,6 +7,9 @@
 <style>
   .player { width:100%; max-height:75vh; background:#000; border-radius:8px; display:block; }
   #stream-status:empty { display:none; }
+  #stream-health { margin-top:6px; font-variant-numeric:tabular-nums; }
+  #stream-health:empty { display:none; }
+  #stream-health.slow { color:var(--text); font-weight:600; }
   .nav-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; }
   .nav-row .spacer { flex:1; }
   /* Fullscreen the stage, not the <video>, so the next/autoplay controls stay reachable. */
@@ -14,6 +17,7 @@
   .stage:fullscreen .player { max-height:none; flex:1; min-height:0; border-radius:0; }
   .stage:fullscreen .nav-row { margin:0; padding:8px 12px; }
   .stage:fullscreen #stream-status { margin:0 12px 8px; }
+  .stage:fullscreen #stream-health { margin:0 12px 8px; }
   .captions { position:relative; }
   .captions-list { position:absolute; right:0; bottom:calc(100% + 6px); z-index:20; display:flex; flex-direction:column; gap:4px;
     width:max-content; min-width:160px; max-width:min(320px, 80vw); max-height:50vh; overflow-y:auto; padding:6px;
@@ -60,6 +64,7 @@
   {% endif %}
 </div>
 <div id="stream-status" class="flash" style="margin-top:10px"></div>
+<div id="stream-health" class="small muted" title="Read ahead is video already downloaded to this device"></div>
 </div>
 <div class="panel" style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center">
   <label class="small muted" style="display:inline-flex; gap:6px; align-items:center">Quality
@@ -184,6 +189,69 @@
     status.textContent = message;
   }
 
+  // Why playback is (or is about to be) waiting, from what the player can measure itself.
+  function streamVerdict(s) {
+    if (s.ahead >= 5) {
+      return s.dropped > 0.1 ? "this device is dropping frames: decoding is too slow" : "";
+    }
+    if (s.waitingForFirstByte > 2) return "waiting for the server: converting, or unreachable";
+    if (s.speed !== null && s.speed < s.needs * 1.1) return "network is too slow for this quality: try a lower one";
+    return s.stalled ? "filling the read-ahead" : "";
+  }
+
+  function healthLine(s) {
+    const parts = ["Read ahead " + Math.floor(s.ahead) + " s"];
+    if (s.speed !== null) parts.push("download " + s.speed.toFixed(1) + " Mb/s, video needs " + s.needs.toFixed(1));
+    if (s.dropped !== null) parts.push("dropped frames " + Math.round(s.dropped * 100) + "%");
+    const verdict = streamVerdict(s);
+    return { text: parts.join(" · ") + (verdict ? " · " + verdict : ""), slow: Boolean(verdict) };
+  }
+
+  const health = document.getElementById("stream-health");
+  let pendingFragment = null;
+  let measured = null;   // the last downloaded segment's speed and bitrate, in Mb/s
+  let frames = null;
+  let dropped = null;
+
+  function bufferedAhead() {
+    const now = video.currentTime;
+    for (let i = 0; i < video.buffered.length; i++) {
+      if (video.buffered.start(i) <= now + 0.5 && video.buffered.end(i) > now) return video.buffered.end(i) - now;
+    }
+    return 0;
+  }
+
+  function sampleFrames() {
+    if (!video.getVideoPlaybackQuality || document.hidden) { frames = null; dropped = null; return; }
+    const q = video.getVideoPlaybackQuality();
+    if (frames && q.totalVideoFrames - frames.total >= 100) {
+      dropped = Math.max(0, q.droppedVideoFrames - frames.dropped) / (q.totalVideoFrames - frames.total);
+    } else if (frames && q.totalVideoFrames >= frames.total) {
+      return;  // keep collecting until there are enough frames to judge
+    }
+    frames = { total: q.totalVideoFrames, dropped: q.droppedVideoFrames };
+  }
+
+  function updateHealth() {
+    if (!video.currentSrc || video.ended) { health.textContent = ""; return; }
+    sampleFrames();
+    const loading = pendingFragment && pendingFragment.stats.loading;
+    const ahead = bufferedAhead();
+    const left = video.duration - video.currentTime;
+    const line = healthLine({
+      ahead: ahead,
+      speed: measured && measured.speed,
+      needs: measured && measured.needs,
+      dropped: dropped,
+      waitingForFirstByte: loading && loading.start && !loading.first ? (performance.now() - loading.start) / 1000 : 0,
+      stalled: !video.paused && video.readyState < 3 && !(left < 5),
+    });
+    health.textContent = line.text;
+    health.className = "small " + (line.slow ? "slow" : "muted");
+  }
+
+  setInterval(updateHealth, 1000);
+
   function activeUrl() {
     return window.location.pathname.replace(/\/$/, "") + "/active";
   }
@@ -272,6 +340,7 @@
     startPlayback = Boolean(startPlayback);
     video.autoplay = startPlayback;
     if (hls) { hls.destroy(); hls = null; }
+    pendingFragment = measured = frames = dropped = null;
     show("");
     const fps = frameRate ? frameRate.value : "";
     if (quality === "original" && directSrc && !fps) {
@@ -308,7 +377,7 @@
       return;
     }
     hls = new window.Hls({
-      maxBufferLength: 60,
+      maxBufferLength: 180,  // read further ahead, to ride out a weak connection
       fragLoadingTimeOut: 60000,
       fragLoadingMaxRetry: 4,
       startPosition: time || -1,
@@ -318,6 +387,21 @@
     hls.attachMedia(video);
     restoreVolume(volume, muted);
     if (playing || startPlayback) resumeAt(time, playing, startPlayback);
+    hls.on(window.Hls.Events.FRAG_LOADING, function (_event, data) {
+      if (data.frag.type === "main") pendingFragment = data.frag;
+    });
+    hls.on(window.Hls.Events.FRAG_LOADED, function (_event, data) {
+      if (data.frag.type !== "main") return;
+      pendingFragment = null;
+      const stats = data.frag.stats;
+      const transfer = stats.loading.end - stats.loading.first;  // milliseconds
+      if (transfer > 0 && data.frag.duration > 0) {
+        measured = {
+          speed: stats.total * 8 / transfer / 1000,
+          needs: stats.total * 8 / data.frag.duration / 1e6,
+        };
+      }
+    });
     hls.on(window.Hls.Events.ERROR, function (_event, data) {
       if (!data.fatal) return;
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
@@ -567,7 +651,7 @@
     video.scrollIntoView({ behavior: "smooth", block: "center" });
   });
 
-  video.addEventListener("waiting", function () { if (hls) show("Converting… playback resumes in a moment."); });
+  video.addEventListener("waiting", function () { if (hls) show("Buffering… the line below the player says why."); });
   video.addEventListener("playing", function () {
     autoStartPending = false;
     video.autoplay = false;
