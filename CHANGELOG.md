@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `/access` shows who has connected to this host, recent alerts and recent failures, read from wiring-harness
+  access watch.
 - Subtitles taken from inside a video are kept after the first extraction, and the player asks again when
   they fail to load.
 - Changing between converted qualities in the library player keeps what is already downloaded; the new
