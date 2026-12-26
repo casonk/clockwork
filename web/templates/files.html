@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1, user-scalable=yes">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>Files — Clockwork</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: var(--font-size); min-height: 100vh; }
+    main { max-width: 70rem; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+    h1 { font-size: 18px; }
+    a { color: var(--accent); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .grow { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+    button { min-height: 40px; padding: 0 12px; font: inherit; cursor: pointer; color: var(--accent);
+             background: var(--accent-dim); border: 1px solid var(--border); border-radius: 8px; }
+    button.on { background: var(--accent); color: var(--bg); font-weight: 700; }
+    button:disabled { opacity: .5; cursor: default; }
+    .link { background: none; border: none; text-align: left; font-weight: 600; padding: 0; color: var(--text); }
+    .muted { color: var(--muted); font-size: 13px; }
+    .badge { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); white-space: nowrap; }
+    .error { border-color: var(--red); color: var(--red); }
+    ul { list-style: none; display: grid; gap: 8px; }
+    .folder { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .files { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .file { border: 1px solid var(--border); border-radius: 8px; padding: 8px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+    .file a { text-decoration: none; display: grid; gap: 6px; }
+    .thumb { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 6px; background: var(--surface2);
+             display: grid; place-items: center; font-size: 32px; }
+    [hidden] { display: none !important; }
+  </style>
+  {% include "_theme_head.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='site-nav.css') }}">
+</head>
+<body>
+{% include "_site_nav.html" %}
+<main>
+  <h1>Files</h1>
+  <p class="muted">Choose the folders <a href="/search">Search</a> should know about. Trashed items can be restored; nothing is permanently deleted.</p>
+  <section class="card row">
+    <span class="grow muted" id="job" role="status"></span>
+    <button type="button" id="index">Index now</button>
+  </section>
+  <section class="card row">
+    <button type="button" id="up">← Up</button>
+    <span class="grow" id="here"></span>
+    <span class="row" id="here-marks"></span>
+  </section>
+  <section class="card row" id="tools">
+    <button type="button" id="upload" data-write>Upload</button>
+    <input type="file" id="picker" multiple hidden>
+    <button type="button" id="mkdir" data-write>New folder</button>
+    <button type="button" id="paste" data-write hidden></button>
+    <button type="button" id="cancel" hidden>Cancel move</button>
+    <span class="grow muted" id="note" role="status"></span>
+    <button type="button" id="show-trash">Trash</button>
+  </section>
+  <section class="card" id="trash-card" hidden><ul id="trash"></ul></section>
+  <section class="card error" id="error" hidden role="alert"></section>
+  <section class="card" id="folder-card" hidden><ul id="folders"></ul></section>
+  <section class="card" id="file-card" hidden>
+    <ul class="files" id="files"></ul>
+    <div class="row" id="pager">
+      <button type="button" id="prev">Previous</button>
+      <span class="muted grow" id="range"></span>
+      <button type="button" id="next">Next</button>
+    </div>
+  </section>
+  <p class="muted" id="empty" hidden>Nothing here that search can read.</p>
+</main>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const TOKEN = document.querySelector('meta[name=csrf-token]').content;
+  const PAGE = 100;
+  const ICON = { video: '🎞', pdf: '📄', text: '📝', office: '📊', image: '🖼' };
+  let data = null;
+  let moving = null;
+  let seq = 0;
+  let timer = null;
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function fail(text) {
+    $('error').textContent = text || '';
+    $('error').hidden = !text;
+  }
+
+  async function call(url, body) {
+    const options = { headers: { Accept: 'application/json' } };
+    if (body) {
+      options.method = 'POST';
+      options.headers['Content-Type'] = 'application/json';
+      options.headers['X-CSRF-Token'] = TOKEN;
+      options.body = JSON.stringify(body);
+    }
+    const reply = await fetch(url, options);
+    const json = await reply.json().catch(() => ({}));
+    if (!reply.ok) throw new Error(json.error || 'That did not work.');
+    return json;
+  }
+
+  function button(text, onClick) {
+    const b = el('button', '', text);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  async function act(body) {
+    fail('');
+    try {
+      await call('/api/files/action', body);
+      await open(data.path, data.offset);
+      return true;
+    } catch (err) { fail(err.message); return false; }
+  }
+
+  function changes(path, name) {
+    const box = el('span', 'row');
+    box.append(
+      button('Rename', () => {
+        const next = prompt('New name', name);
+        if (next && next !== name) act({ action: 'rename', path, name: next });
+      }),
+      button('Move', () => { moving = { path, name }; paintTools(); }),
+      button('Trash', () => {
+        if (confirm(`Move “${name}” to the trash?`)) act({ action: 'trash', path });
+      }),
+    );
+    return box;
+  }
+
+  function paintTools() {
+    document.querySelectorAll('[data-write]').forEach((b) => { b.disabled = !data.writable; });
+    $('paste').hidden = $('cancel').hidden = !moving;
+    if (moving) $('paste').textContent = `Move “${moving.name}” here`;
+    $('note').textContent = data.path && !data.writable ? 'This folder is read-only.' : '';
+  }
+
+  async function showTrash() {
+    fail('');
+    try {
+      const { items } = await call('/api/files/trash');
+      $('trash').replaceChildren(...items.map((item) => {
+        const li = el('li', 'row folder');
+        li.append(el('span', 'grow', `${item.from} · ${item.when.replace('T', ' ')}`), button('Restore', async () => {
+          if (await act({ action: 'restore', id: item.id })) showTrash();
+        }));
+        return li;
+      }));
+      if (!items.length) $('trash').replaceChildren(el('li', 'muted', 'The trash is empty.'));
+      $('trash-card').hidden = false;
+    } catch (err) { fail(err.message); }
+  }
+
+  async function upload(files) {
+    fail('');
+    const folder = data.path;
+    const failed = [];
+    for (const [n, file] of [...files].entries()) {
+      $('note').textContent = `Uploading ${n + 1} of ${files.length}…`;
+      const form = new FormData();
+      form.append('path', folder);
+      form.append('file', file);
+      try {
+        const reply = await fetch('/api/files/upload', { method: 'POST', headers: { 'X-CSRF-Token': TOKEN }, body: form });
+        if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error || 'upload failed');
+      } catch (err) { failed.push(`${file.name}: ${err.message}`); }
+    }
+    await open(data.path, data.offset);
+    fail(failed.join(' · '));
+  }
+
+  function marks(folder) {
+    const box = el('span', 'row');
+    if (folder.state) box.append(el('span', 'badge', folder.state === 'include' ? 'searched' : 'left out'));
+    for (const [choice, label] of [['include', 'Include'], ['exclude', 'Exclude']]) {
+      const on = folder.mark === choice;
+      const b = el('button', on ? 'on' : '', label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on);
+      b.title = on ? 'Click again to clear' : label + ' this folder';
+      b.addEventListener('click', () => choose(folder.path, on ? 'clear' : choice));
+      box.append(b);
+    }
+    return box;
+  }
+
+  async function choose(path, mark) {
+    fail('');
+    try {
+      await call('/api/files/mark', { path, mark });
+      await open(data.path, data.offset);
+    } catch (err) { fail(err.message); }
+  }
+
+  function paint() {
+    $('here').textContent = data.path || 'Locations';
+    $('up').disabled = data.parent === null;
+    const top = !data.path || !data.parent;
+    $('here-marks').replaceChildren(...(top ? [] : [marks(data)]));
+    $('folders').replaceChildren(...data.folders.map((folder) => {
+      const li = el('li', 'row folder');
+      const name = el('button', 'link grow', '📁 ' + folder.name);
+      name.type = 'button';
+      name.addEventListener('click', () => go(folder.path));
+      li.append(name);
+      if (data.path) li.append(marks(folder));
+      if (data.writable) li.append(changes(folder.path, folder.name));
+      return li;
+    }));
+    $('files').replaceChildren(...data.files.map((file) => {
+      const li = el('li', 'file');
+      const a = el('a');
+      a.href = file.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      let thumb = el('span', 'thumb', ICON[file.type] || '📄');
+      if (file.thumb) {
+        const img = el('img', 'thumb');
+        img.loading = 'lazy';
+        img.alt = '';
+        img.src = file.thumb;
+        // No preview (the extractor is down, or a damaged file) keeps the icon.
+        img.addEventListener('error', () => img.replaceWith(thumb));
+        thumb = el('span', 'thumb', ICON[file.type]);
+        a.append(img);
+      } else {
+        a.append(thumb);
+      }
+      a.append(el('span', '', file.name), el('span', 'muted', file.date + ' · ' + (file.size / 1e6).toFixed(1) + ' MB'));
+      li.append(a);
+      if (data.writable) li.append(changes(file.path, file.name));
+      return li;
+    }));
+    paintTools();
+    $('folder-card').hidden = !data.folders.length;
+    $('file-card').hidden = !data.files.length;
+    $('empty').hidden = Boolean(data.folders.length || data.files.length);
+    $('pager').hidden = data.total <= PAGE;
+    $('prev').disabled = data.offset === 0;
+    $('next').disabled = data.offset + PAGE >= data.total;
+    $('range').textContent = `${data.offset + 1}–${Math.min(data.offset + PAGE, data.total)} of ${data.total}`;
+  }
+
+  async function open(path, offset) {
+    const mine = ++seq;
+    fail('');
+    try {
+      const next = await call('/api/files?' + new URLSearchParams({ path, offset: offset || 0 }));
+      if (mine !== seq) return;
+      data = next;
+      paint();
+    } catch (err) { if (mine === seq) fail(err.message); }
+  }
+
+  function go(path) {
+    history.pushState(null, '', path ? '/files?' + new URLSearchParams({ path }) : '/files');
+    open(path, 0);
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    try {
+      const s = await call('/api/files/status');
+      $('job').textContent = s.message ? s.message + (s.running ? '' : ' · ' + s.updated.replace('T', ' ')) : 'Not indexed yet.';
+      $('index').disabled = s.running;
+      if (s.running) timer = setTimeout(poll, 3000);
+    } catch (err) { $('job').textContent = err.message; }
+  }
+
+  $('index').addEventListener('click', async () => {
+    $('index').disabled = true;
+    $('job').textContent = 'Starting…';
+    try {
+      await call('/api/files/index', {});
+      timer = setTimeout(poll, 1500);
+    } catch (err) { fail(err.message); $('index').disabled = false; }
+  });
+  $('upload').addEventListener('click', () => $('picker').click());
+  $('picker').addEventListener('change', async () => { await upload($('picker').files); $('picker').value = ''; });
+  $('mkdir').addEventListener('click', () => {
+    const name = prompt('Folder name');
+    if (name) act({ action: 'mkdir', path: data.path, name });
+  });
+  $('paste').addEventListener('click', async () => {
+    if (await act({ action: 'move', path: moving.path, folder: data.path })) { moving = null; paintTools(); }
+  });
+  $('cancel').addEventListener('click', () => { moving = null; paintTools(); });
+  $('show-trash').addEventListener('click', () => {
+    if ($('trash-card').hidden) showTrash(); else $('trash-card').hidden = true;
+  });
+  $('up').addEventListener('click', () => go(data.parent));
+  $('prev').addEventListener('click', () => open(data.path, data.offset - PAGE));
+  $('next').addEventListener('click', () => open(data.path, data.offset + PAGE));
+  window.addEventListener('popstate', () => open(new URLSearchParams(location.search).get('path') || '', 0));
+  open(new URLSearchParams(location.search).get('path') || '', 0);
+  poll();
+})();
+</script>
+</body>
+</html>

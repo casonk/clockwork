@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New `/files` page: browse this machine, choose which folders `/search` indexes (through `intake library`) and open
+  photos, videos and documents, with thumbnails. In intake's writable folders it can upload, create folders, rename,
+  move and trash (restorable, never a permanent delete). `/search` gains a Photos & files source.
 - Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
 - Subtitles taken from inside a video are kept after the first extraction, and the player asks again when
   they fail to load.
