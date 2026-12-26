@@ -69,7 +69,7 @@
 <div class="panel" style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center">
   <label class="small muted" style="display:inline-flex; gap:6px; align-items:center">Quality
     <select id="quality">
-      {% for q in qualities %}<option value="{{ q.name }}">{{ q.label }}{% if q.kbps and q.name != "original" %} · ~{{ "%.1f"|format(q.kbps / 1000) }} Mb/s{% endif %}</option>{% endfor %}
+      {% for q in qualities %}<option {% if q.kbps %}data-kbps="{{ q.kbps }}" {% endif %}value="{{ q.name }}">{{ q.label }}{% if q.kbps and q.name != "original" %} · ~{{ "%.1f"|format(q.kbps / 1000) }} Mb/s{% endif %}</option>{% endfor %}
     </select>
   </label>
   {% if frame_rates %}
@@ -330,6 +330,56 @@
     else video.addEventListener("loadedmetadata", jump, { once: true });
   }
 
+  function describe(quality, fps) {
+    const smooth = /fps$/.test(quality);
+    const ai = !smooth && quality.indexOf("ai-") === 0;
+    badge.textContent = (smooth
+      ? "≋ motion-interpolated (experimental)"
+      : ai ? "✨ AI super-resolution (experimental)"
+      : quality === "original" ? badge.dataset.converted : "streaming at " + quality)
+      + (fps ? " · " + fps + " fps" : "");
+    badge.className = "badge kind";
+  }
+
+  // The live conversions go into one master playlist, so that switching between them keeps what
+  // is already downloaded. Original is left out when it plays as a file; renders are other files.
+  let levelNames = [];
+  let manifestUrl = null;
+
+  function masterPlaylist(hlsBase, directSrc, fps) {
+    const levels = [...select.options].filter(function (o) {
+      return o.dataset.kbps && !(o.value === "original" && directSrc && !fps);
+    });
+    levelNames = levels.map(function (o) { return o.value; });
+    const base = new URL(hlsBase, window.location.href).href;
+    const lines = ["#EXTM3U"];
+    levels.forEach(function (o, i) {
+      // The index keeps two qualities with the same bitrate apart.
+      lines.push("#EXT-X-STREAM-INF:BANDWIDTH=" + (o.dataset.kbps * 1000 + i) + ',NAME="' + o.value + '"');
+      lines.push(base + "?q=" + encodeURIComponent(o.value) + (fps ? "&f=" + fps : ""));
+    });
+    return URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "application/vnd.apple.mpegurl" }));
+  }
+
+  function levelIndex(quality) {
+    const name = levelNames.indexOf(quality);
+    if (!hls || name < 0) return -1;
+    return hls.levels.findIndex(function (level) { return level.attrs.NAME === quality; });
+  }
+
+  function switchQuality(quality) {
+    const level = levelIndex(quality);
+    if (level < 0) { load(quality); return; }
+    const kept = Math.floor(bufferedAhead());
+    hls.loadLevel = level;  // applies from the next segment to download; nothing is thrown away
+    describe(quality, frameRate ? frameRate.value : "");
+    if (kept >= 1 && video.currentTime + kept >= video.duration - 1) {
+      show("The rest of this video is already downloaded, so " + quality + " has nothing left to replace.");
+    } else {
+      show(kept >= 1 ? quality + " starts in about " + kept + " s, after what is already downloaded." : "");
+    }
+  }
+
   function load(quality, startPlayback) {
     const time = video.currentTime;
     const playing = !video.paused;
@@ -351,15 +401,8 @@
       resumeAt(time, playing, startPlayback);
       return;
     }
-    const smooth = /fps$/.test(quality);
-    const ai = !smooth && quality.indexOf("ai-") === 0;
-    const rendered = ai || smooth;
-    badge.textContent = (smooth
-      ? "≋ motion-interpolated (experimental)"
-      : ai ? "✨ AI super-resolution (experimental)"
-      : quality === "original" ? badge.dataset.converted : "streaming at " + quality)
-      + (fps ? " · " + fps + " fps" : "");
-    badge.className = "badge kind";
+    const rendered = /fps$/.test(quality) || quality.indexOf("ai-") === 0;
+    describe(quality, fps);
     // Rendered versions stream at their own full resolution through the same converter.
     const source = (rendered
       ? hlsBase + "?q=original&v=" + encodeURIComponent(quality)
@@ -383,7 +426,22 @@
       startPosition: time || -1,
     });
     window.libraryHls = hls;  // handy when debugging from the console
-    hls.loadSource(source);
+    if (manifestUrl) { URL.revokeObjectURL(manifestUrl); manifestUrl = null; }
+    levelNames = [];
+    if (!rendered) manifestUrl = masterPlaylist(hlsBase, directSrc, fps);
+    if (manifestUrl && levelNames.indexOf(quality) >= 0) {
+      const player = hls;
+      // Setting the level by hand also keeps hls.js from changing it by itself.
+      player.on(window.Hls.Events.MANIFEST_PARSED, function () {
+        const level = levelIndex(quality);
+        player.startLevel = level;
+        player.loadLevel = level;
+      });
+      hls.loadSource(manifestUrl);
+    } else {
+      levelNames = [];
+      hls.loadSource(source);
+    }
     hls.attachMedia(video);
     restoreVolume(volume, muted);
     if (playing || startPlayback) resumeAt(time, playing, startPlayback);
@@ -687,7 +745,7 @@
   window.addEventListener("popstate", function () { window.location.reload(); });
   select.addEventListener("change", function () {
     remember(select.value);
-    load(select.value);
+    switchQuality(select.value);
   });
 
   if (frameRate) {
