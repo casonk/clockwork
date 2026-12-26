@@ -887,7 +887,10 @@ def stream_segment(rel: str, index: int):
 
 @library_pages.get("/library/stream/<path:rel>/sub/<int:index>.vtt")
 def stream_subtitle(rel: str, index: int):
-    return Response(streaming.subtitle_vtt(_stream_source(rel), index), mimetype="text/vtt")
+    vtt = streaming.subtitle_vtt(_stream_source(rel), index)
+    if vtt is None:
+        abort(503, description="The subtitles could not be extracted.")
+    return Response(vtt, mimetype="text/vtt")
 
 
 @library_pages.get("/library/media/<path:rel>")

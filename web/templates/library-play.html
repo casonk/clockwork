@@ -588,6 +588,18 @@
     if (event.key === "Escape") closeCaptions();
   });
   video.textTracks.addEventListener("change", markCaptions);
+  // A subtitle file that fails to load (a server restart mid-extraction) is never fetched
+  // again by the browser, so ask for it again. Track errors do not bubble: listen in capture.
+  video.addEventListener("error", function (event) {
+    const element = event.target;
+    if (element.tagName !== "TRACK") return;
+    const attempt = Number(element.dataset.attempt || 0) + 1;
+    if (attempt > 3) return;
+    element.dataset.attempt = attempt;
+    setTimeout(function () {
+      if (element.isConnected) element.src = element.getAttribute("src").split("?")[0] + "?retry=" + attempt;
+    }, attempt * 5000);
+  }, true);
   markCaptions();
 
   function replaceChildren(target, source) {
