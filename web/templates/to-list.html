@@ -28,11 +28,11 @@
     .restore-btn:disabled { opacity:.35; cursor:not-allowed; }
     .progress-bar { height:3px; background:var(--border); }
     .progress-fill { height:100%; background:var(--accent); }
-    #flash-list { max-width:70rem; margin:14px auto 0; padding:0 14px; display:flex; flex-direction:column; gap:6px; }
+    #flash-list { max-width:var(--cw-page-width); margin:14px auto 0; padding:0 14px; display:flex; flex-direction:column; gap:6px; }
     .flash { padding:8px 12px; border-radius:7px; font-size:12px; border:1px solid var(--border); }
     .flash.success { background:var(--green-dim); color:var(--green); border-color:var(--green); }
     .flash.error { background:var(--red-dim); color:var(--red); border-color:var(--red); }
-    main { max-width:70rem; margin:0 auto; padding:18px 14px 100px; }
+    main { max-width:var(--cw-page-width); margin:0 auto; padding:18px 14px 100px; }
     .category { background:var(--surface); border:1px solid var(--border); border-radius:8px; margin-bottom:14px; overflow:hidden; scroll-margin-top:148px; }
     .category-header { display:flex; align-items:center; gap:10px; padding:12px 14px; border-bottom:1px solid var(--border); background:var(--surface2); }
     .category-name { font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.7px; color:var(--muted); flex:1; }
@@ -234,7 +234,7 @@
 <div class="progress-bar">
   <div class="progress-fill" data-list-progress style="width:{% if total %}{{ (done_count / total * 100)|round|int }}{% else %}0{% endif %}%"></div>
 </div>
-{% if cfg.key in ("read", "listen") %}<div id="media-status" style="max-width:70rem; margin:8px auto 0; padding:0 14px; color:var(--muted); font-size:12px">Checking local files…</div>{% endif %}
+{% if cfg.key in ("read", "listen") %}<div id="media-status" style="max-width:var(--cw-page-width); margin:8px auto 0; padding:0 14px; color:var(--muted); font-size:12px">Checking local files…</div>{% endif %}
 
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% if messages %}
