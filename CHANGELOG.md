@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Safari workflow no longer runs on pull requests; start it by hand. Hosted macOS runners were often never
+  assigned.
 - Pages are wider on desktop: one shared content width of 90rem (was 70rem), set in `web/static/site-nav.css`.
 - `/access` shows who has connected to this host, recent alerts and recent failures, read from wiring-harness
   access watch.
