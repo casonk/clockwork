@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pages are wider on desktop: one shared content width of 90rem (was 70rem), set in `web/static/site-nav.css`.
 - `/access` shows who has connected to this host, recent alerts and recent failures, read from wiring-harness
   access watch.
 - New `/files` page: browse this machine, choose which folders `/search` indexes (through `intake library`) and open
