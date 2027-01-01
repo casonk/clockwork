@@ -21,6 +21,7 @@ Mark items `[x]` when complete and move them to Done.
   share, then try writing to the encoder from its own thread. File: `web/upscale.py`.
   Update 2026-12-23: frames are now written from their own thread, and each render logs its cooling time.
   Not yet timed on the GPU. **Requires human:** after deploying, render a 40 s clip at 1080p60 on the idle GPU and compare with 282 s.
+- [x] [codecov:2026-12-24] **Raise patch coverage on PR #301: 93.2039% patched, 14 changed lines have no test coverage.** (codecov-pr:301, https://github.com/casonk/clockwork/pull/301#issuecomment-8001017290) Done 2026-12-24: cross-service copy, render writer and stall-record edge cases.
 - [x] [codecov:2026-11-18] **Raise patch coverage on PR #221: 94.1176% patched, 2 changed lines have no test coverage.** Files: web/media_library.py (2 missing, 91.66%). Add tests for the uncovered lines. (codecov-pr:221, https://github.com/casonk/clockwork/pull/221#issuecomment-6970009577) Done 2026-12-23: covered the invalid provider-year fallback while preserving the fuzzy title suggestion.
 - [x] [codecov:2026-11-17] **Raise patch coverage on PR #218: 71.8391% patched, 49 changed lines have no test coverage.** Files: web/upscale.py (48 missing, 70.55%), web/library_pages.py (1 missing, 90.9%). Add tests for the uncovered lines. (codecov-pr:218, https://github.com/casonk/clockwork/pull/218#issuecomment-6931729597) Done 2026-12-23: added regressions for staging cleanup, scratch accounting, join interruption, and idle playback paths; later tests already cover the remaining live behavior.
 - [ ] [manual:2026-11-11] **Apple Music playlist sync** — Apple Music is link-only today. A
@@ -75,6 +76,7 @@ Mark items `[x]` when complete and move them to Done.
 
 - [x] [codecov:2026-12-26] **Raise patch coverage on PR #316: 78.0645% patched, 34 changed lines have no test coverage.** Files: web/files_browser.py (27 missing, 80.14%), web/semantic_search.py (7 missing, 58.82%). Add tests for the uncovered lines. (codecov-pr:316, https://github.com/casonk/clockwork/pull/316#issuecomment-8096142352) Done 2026-12-26: covered sanitized folder listings and file links in the flat web-service import mode; Codecov had already improved to 98.06% with 3 lines missing before this repair.
 
+- [x] [codecov:2026-12-23] **Raise patch coverage on PR #293: 86.5385% patched, 7 changed lines have no test coverage.** Files: web/app.py (4 missing, 86.66%), web/home_cards.py (3 missing, 85.71%). Add tests for the uncovered lines. (codecov-pr:293, https://github.com/casonk/clockwork/pull/293#issuecomment-7996230093) Done 2026-12-24: all 7 lines covered (refused and failed stars, failed top-bar publish).
 - [x] [manual:2026-11-11] **Cross-service playlist copy with a preview** — copying is limited to
   one service (Spotify to Spotify, YouTube account to YouTube account). Copying between services
   needs title and artist matching, so build it as a preview the user approves before anything is

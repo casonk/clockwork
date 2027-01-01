@@ -423,6 +423,33 @@ def test_an_encoder_that_dies_stops_the_producer_instead_of_blocking_it():
         writer.close()
 
 
+def test_frames_queued_behind_a_failed_write_are_not_written():
+    release, seen = threading.Event(), []
+
+    def broken(data):
+        seen.append(data)
+        assert release.wait(5)
+        raise BrokenPipeError("encoder gone")
+
+    writer = upscale.FrameWriter(broken)
+    writer.write(b"1")
+    writer.write(b"2")
+    release.set()
+    with pytest.raises(BrokenPipeError):
+        writer.close()
+    assert seen == [b"1"]
+
+
+def test_a_render_stopped_before_its_first_frame_reports_no_timing(rig, capsys):
+    rig.renderer.stop_event.set()
+
+    with pytest.raises(InterruptedError):
+        rig.renderer.render(rig.job, lambda _frames, _fps: None)
+
+    assert "cooling" not in capsys.readouterr().out
+    assert not rig.job.output.exists()
+
+
 def test_the_end_of_a_render_says_how_much_of_it_was_cooling(rig, capsys):
     class Hot(Throttle):
         cooled_s = 0.0

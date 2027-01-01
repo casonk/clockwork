@@ -1,4 +1,7 @@
 body { --cw-nav-height: 52px; }
+/* The one content width of every Clockwork page: wider than the portfolio's 70rem so desktop screens are used.
+   Narrower windows and phones fill the screen regardless. */
+:root { --cw-page-width: 90rem; }
 .cw-site-nav {
   box-sizing: border-box;
   position: sticky;

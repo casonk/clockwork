@@ -274,3 +274,80 @@ def test_spotify_track_search_reads_the_tracks_it_is_given(tmp_path, monkeypatch
     assert seen == {"path": "search", "q": "band song", "type": "track", "limit": 3}
     with pytest.raises(spotify_api.SpotifyError, match="empty"):
         spotify_api.search_tracks(settings, "  ")
+
+
+def test_a_service_that_cannot_be_searched_is_not_offered_as_a_destination(
+    services, client, monkeypatch
+):
+    monkeypatch.setattr(
+        providers.YouTubeProvider,
+        "capabilities",
+        providers.YouTubeProvider.capabilities - {providers.SEARCH},
+    )
+
+    page = client.get("/to-listen/playlist").get_data(as_text=True)
+
+    assert 'value="youtube-me|PLdestination"' not in page
+    with pytest.raises(providers.ProviderError, match="cannot be searched"):
+        providers.Provider().search(None, "Band Song")
+
+
+def test_a_destination_that_cannot_be_created_adds_nothing(services, monkeypatch):
+    def refused(_settings, _title, description=""):
+        raise web_app.youtube_api.YouTubeError("playlist limit reached")
+
+    monkeypatch.setattr(web_app.youtube_api, "create_private_playlist", refused)
+    page = services.preview(dest="youtube-me|new").get_data(as_text=True)
+
+    result = services.confirm(page, pick_0="right000001").get_data(as_text=True)
+
+    assert "Could not create the playlist: " in result and "playlist limit reached" in result
+    assert services.added == []
+
+
+def test_a_destination_that_cannot_be_read_on_confirm_adds_nothing(services, monkeypatch):
+    page = services.preview().get_data(as_text=True)
+
+    def refused(_settings, _key):
+        raise web_app.youtube_api.YouTubeError("backend error")
+
+    monkeypatch.setattr(web_app.youtube_api, "playlist_videos", refused)
+
+    result = services.confirm(page, pick_0="right000001").get_data(as_text=True)
+
+    assert "Could not read Mix: " in result and "backend error" in result
+    assert services.added == []
+
+
+def test_an_account_disconnected_after_the_preview_gets_nothing(services, monkeypatch):
+    page = services.preview().get_data(as_text=True)
+    monkeypatch.setattr(web_app.youtube_api, "settings_list_from_env", lambda: [])
+
+    result = services.confirm(page, pick_0="right000001").get_data(as_text=True)
+
+    assert "no longer connected" in result
+    assert services.added == []
+
+
+def test_an_abandoned_preview_is_dropped_by_the_next_one(services):
+    old = web_app.time.monotonic() - web_app._CROSS_COPY_SECONDS - 1
+    web_app._CROSS_COPIES["abandoned"] = (old, {})
+    web_app._CROSS_COPIES["waiting"] = (web_app.time.monotonic(), {})
+
+    services.preview()
+
+    assert "abandoned" not in web_app._CROSS_COPIES
+    assert "waiting" in web_app._CROSS_COPIES and len(web_app._CROSS_COPIES) == 2
+
+
+def test_only_watch_and_listen_lists_confirm_a_copy(client, list_files):
+    token = _csrf(client, "/api/listen")
+
+    response = client.post("/to-eat/playlist/copy/confirm", data={"csrf_token": token})
+
+    assert response.status_code == 404
+
+
+def test_an_artist_already_in_the_title_is_not_repeated():
+    entry = {"title": "Band Song", "sub": "Band - Topic"}
+    assert providers.search_query(entry) == "Band Song"
