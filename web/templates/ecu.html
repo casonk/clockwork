@@ -8,7 +8,7 @@
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root { --amber: var(--yellow); }
     body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: var(--font-size); min-height: 100vh; }
-    main { max-width: 1000px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+    main { max-width: var(--cw-page-width); margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
     h1 { font-size: 18px; }
     h2 { font-size: 14px; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
     section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
@@ -46,6 +46,21 @@
     </dl>
     {% else %}
     <p class="muted">No lease is held. Heavy jobs may start.</p>
+    {% endif %}
+  </section>
+  <section>
+    <h2>Queued jobs</h2>
+    {% if ecu.submitted %}
+    <table>
+      <thead><tr><th>Job</th><th>State</th><th>Priority</th><th>Command</th><th>Waiting on</th></tr></thead>
+      <tbody>
+      {% for job in ecu.submitted %}
+        <tr><td>{{ job.id }}</td><td>{{ job.status }}</td><td>{{ job.priority }}</td><td>{{ job.command | join(' ') }}</td><td>{{ job.blocked or '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No submitted jobs.</p>
     {% endif %}
   </section>
   <section>

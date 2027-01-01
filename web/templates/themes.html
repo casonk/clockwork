@@ -12,7 +12,7 @@
     header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     h1 { margin: 0; font-size: 18px; } h2 { margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
     .muted { color: var(--muted); font-size: 12px; }
-    main { max-width: 1100px; margin: 0 auto; padding: 16px 14px 80px; display: grid; gap: 14px; }
+    main { max-width: var(--cw-page-width); margin: 0 auto; padding: 16px 14px 80px; display: grid; gap: 14px; }
     .layout { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: 14px; align-items: start; }
     @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
     .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }

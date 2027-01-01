@@ -54,6 +54,7 @@ SYSTEM_MENU = (
     ("Grandmaster Clock", "🎛️", "/grandmaster"),
     ("Themes", "🎨", "/themes"),
     ("Machine load", "🖥️", "/ecu"),
+    ("Access", "🛡️", "/access"),
     ("All services", "", "/home"),
 )
 

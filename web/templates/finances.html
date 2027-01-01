@@ -11,7 +11,7 @@
       background: var(--bg); color: var(--text); font-family: var(--font);
       font-size: var(--font-size); line-height: 1.5; min-height: 100vh;
     }
-    .page { max-width: 760px; margin: 0 auto; padding: 14px 16px 48px; display: grid;
+    .page { max-width: var(--cw-page-width); margin: 0 auto; padding: 14px 16px 48px; display: grid;
             grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
             padding: 14px; min-width: 0; }
@@ -168,6 +168,15 @@
     .pick-row .nm { overflow-wrap: anywhere; }
     .pick-row.head { font-weight: 700; }
     .pick-row .bal { color: var(--muted); font-size: 13px; white-space: nowrap; }
+    /* problem popup */
+    .popup { position: fixed; z-index: 120; right: .8rem; bottom: .8rem; left: .8rem; max-width: 30rem; margin-left: auto;
+             max-height: 45vh; overflow-y: auto; background: var(--surface); border: 2px solid var(--yellow); border-radius: 10px;
+             box-shadow: 0 .2rem 1rem rgba(0,0,0,.4); padding: 10px 3rem 10px 14px; font-size: 13px; }
+    .popup h3 { font-size: 13px; margin-top: 6px; }
+    .popup ul { padding-left: 18px; color: var(--muted); }
+    .popup button { position: absolute; top: .2rem; right: .2rem; width: 2.75rem; height: 2.75rem; border: 0; background: none;
+                    color: inherit; font-size: 1.5rem; cursor: pointer; }
+    body.popout .popup, body.fs-lock .popup { display: none; }
     .error-card { color: var(--red); font-size: 14px; }
     .skeleton { color: var(--muted); font-size: 14px; }
   </style>
@@ -188,9 +197,6 @@
         <label>From <input type="month" id="from" aria-label="From month"></label>
         <label>To <input type="month" id="to" aria-label="To month"></label>
       </div>
-      <div class="seg" id="presets" role="group" aria-label="Date shortcuts">
-        <button type="button" data-p="1y">1Y</button><button type="button" data-p="3y">3Y</button><button type="button" data-p="ytd">YTD</button><button type="button" data-p="all">All</button>
-      </div>
       <div class="tools" id="tools">
         <button type="button" class="tool" data-act="counted">Counted accounts</button>
         <button type="button" class="tool" data-act="none">None</button>
@@ -207,6 +213,11 @@
       <button type="button" class="pop" id="pop-chart" aria-label="Open the chart in its own window" title="Open in its own window (resizable, keeps the top bar and theme)">⧉</button>
       <button type="button" class="pop fs-close" id="fs-close" aria-label="Close full screen" title="Close (Esc)">✕</button>
     </div></div>
+    <div class="toolbar">
+      <div class="seg" id="presets" role="group" aria-label="Time range">
+        <button type="button" data-p="6m">6M</button><button type="button" data-p="1y">1Y</button><button type="button" data-p="3y">3Y</button><button type="button" data-p="ytd">YTD</button><button type="button" data-p="all">All</button>
+      </div>
+    </div>
     <div class="toolbar">
       <div class="seg" id="view" role="group" aria-label="Chart view">
         <button type="button" data-v="total" aria-pressed="true">Total</button>
@@ -241,6 +252,7 @@
   <section class="card"><h2>Accounts</h2><div id="accounts"></div></section>
   <section class="card"><h2>Data freshness</h2><div id="fresh"></div></section>
 </main>
+<div class="popup" id="popup" role="alert" hidden><button type="button" id="popup-close" aria-label="Close">×</button><div id="popup-body"></div></div>
 
 <script>
 (() => {
@@ -260,7 +272,7 @@
 
   const GROUP_LABELS = {invest: 'Investments', bank: 'Cash', crypt: 'Crypto', cred: 'Credit'};
   const GROUP_ORDER = ['invest', 'bank', 'crypt', 'cred'];
-  const state = {gran: 'month', view: 'total', meta: {}, summary: null, all: [], points: [], thresholds: {green: 0.05, red: -0.05}, cats: false, cash: true, open: new Set(), hist: new Map(),
+  const state = {gran: 'month', view: 'total', meta: {}, summary: null, all: [], sources: [], points: [], thresholds: {green: 0.05, red: -0.05}, cats: false, cash: true, open: new Set(), hist: new Map(),
                  mode: 'default', ids: new Set(), from: '', to: '', showOut: false, bounds: {first: '', last: ''}};
   const KEY = 'finances-filter';
   function loadPrefs() {
@@ -327,6 +339,33 @@
     };
   }
 
+  // Failed downloads and holes in the history, in a popup that stays closed (for this browser tab)
+  // until it has something different to say.
+  const POPUP_KEY = 'finances-popup';
+  const monthRuns = (months) => {
+    const runs = [];
+    months.forEach((m) => {
+      const run = runs[runs.length - 1];
+      if (run && ordOf(m) === ordOf(run[1]) + 1) run[1] = m; else runs.push([m, m]);
+    });
+    return runs.map(([a, b]) => (a === b ? monthName(a) : `${monthName(a)} – ${monthName(b)}`)).join(', ');
+  };
+  function renderPopup() {
+    const sel = displayed().filter((a) => a.balance !== 0);
+    const section = (title, items) => (items.length ? `<h3>${title}</h3><ul>${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
+    const html = section('Downloads that failed', state.sources.filter((s) => s.status !== 'success').map((s) => s.source))
+      + section('Months missing from the history', sel.filter((a) => (a.missing_months || []).length).map((a) => `${short(a.label)}: ${monthRuns(a.missing_months)}`))
+      + section('No report for over 45 days', sel.filter((a) => a.stale).map((a) => `${short(a.label)}: last ${dayName(a.as_of)}`));
+    $('popup-body').innerHTML = html;
+    let closed = false;
+    try { closed = sessionStorage.getItem(POPUP_KEY) === $('popup-body').textContent; } catch (e) {}
+    $('popup').hidden = !html || closed;
+  }
+  $('popup-close').addEventListener('click', () => {
+    $('popup').hidden = true;
+    try { sessionStorage.setItem(POPUP_KEY, $('popup-body').textContent); } catch (e) {}
+  });
+
   function renderNotice() {
     const el = $('notice');
     const stale = displayed().filter((a) => a.stale);
@@ -340,12 +379,19 @@
   }
 
   /* ---- filters ---- */
+  // The first month each range button shows; '' is the start of the history.
+  function presetFrom(p) {
+    const [y, m] = state.bounds.last.split('-').map(Number);
+    const back = (n) => { const t = y * 12 + (m - 1) - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+    return p === '6m' ? back(5) : p === '1y' ? back(11) : p === '3y' ? back(35) : p === 'ytd' ? `${y}-01` : '';
+  }
   function renderFilters() {
     const n = displayed().length;
     $('filters-summary').textContent = `${n} of ${state.all.length} accounts · ${state.from ? monthLabel(state.from) : 'start'} – ${state.to ? monthLabel(state.to) : 'now'}`;
     $('from').value = state.from; $('to').value = state.to;
     if (state.bounds.first) { $('from').min = $('to').min = state.bounds.first; $('from').max = $('to').max = state.bounds.last; }
     $('show-out').checked = state.showOut;
+    [...$('presets').children].forEach((c) => c.setAttribute('aria-pressed', String(!!state.bounds.last && !state.to && state.from === presetFrom(c.dataset.p))));
     const groups = GROUP_ORDER.map((cat) => {
       const list = state.all.filter((a) => a.category === cat && (state.showOut || a.counted || isSelected(a)) && (a.balance !== 0 || a.counted));
       if (!list.length) return '';
@@ -392,10 +438,8 @@
     $('to').addEventListener('change', (e) => { state.to = e.target.value; changed(); });
     $('presets').addEventListener('click', (e) => {
       const p = e.target.closest('button')?.dataset.p; if (!p || !state.bounds.last) return;
-      const last = state.bounds.last, [y, m] = last.split('-').map(Number);
-      const back = (n) => { const t = y * 12 + (m - 1) - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
       state.to = '';
-      state.from = p === '1y' ? back(11) : p === '3y' ? back(35) : p === 'ytd' ? `${y}-01` : '';
+      state.from = presetFrom(p);
       changed();
     });
   }
@@ -404,7 +448,7 @@
     const sel = displayed();
     if (!sel.length) {
       state.summary = {change: {}}; state.points = [];
-      renderHero(); renderNotice(); drawChart(); renderMix(); renderAccounts(); return;
+      renderHero(); renderNotice(); renderPopup(); drawChart(); renderMix(); renderAccounts(); return;
     }
     const params = queryParams();
     const nwParams = new URLSearchParams(params);
@@ -414,7 +458,7 @@
       const [summary, nw] = await Promise.all([api('summary', params), api('networth', nwParams)]);
       state.summary = summary; state.points = nw.points; if (nw.thresholds) state.thresholds = nw.thresholds;
       state.meta = Object.fromEntries((nw.accounts || []).map((a) => [a.id, a]));
-      renderHero(); renderNotice(); drawChart(); renderMix(); renderAccounts();
+      renderHero(); renderNotice(); renderPopup(); drawChart(); renderMix(); renderAccounts();
     } catch (e) {
       $('hero').innerHTML = `<div class="error-card">Could not load finances: ${esc(e.message)}</div>`;
     }
@@ -490,6 +534,23 @@
   window.addEventListener('resize', () => { if (FS) { placeFs(); if (FS.id === 'chart-card') drawChart(); } });
   const popOut = (query, name) => window.open(`${window.location.pathname}?${query}`, name, 'popup=yes,width=1240,height=900,resizable=yes,scrollbars=yes');
 
+  // The hover box sits beside the pointer's line, never over it: to the right, else to the left, else
+  // (a narrow screen, near the middle) outside the chart, above it when the window has room.
+  function placeTip(tip, wrap, x, pointer) {
+    const GAP = 14, from = Math.min(x, pointer), to = Math.max(x, pointer); // the line snaps to a point
+    tip.style.left = '0px'; tip.style.top = '0px';
+    const w = tip.offsetWidth, h = tip.offsetHeight, W = wrap.clientWidth;
+    let left = to + GAP, top = 0;
+    if (left + w > W) left = from - GAP - w;
+    if (left < 0) {
+      left = Math.max(0, Math.min(W - w, x - w / 2));
+      const nav = document.querySelector('.cw-site-nav');
+      const clear = wrap.getBoundingClientRect().top - (nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0);
+      top = clear >= h + 4 ? -h - 4 : wrap.clientHeight + 4;
+    }
+    tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  }
+
   /* ---- one account's balance history ---- */
   function mountHistoryChart(box, pts, height) {
     box.innerHTML = '<div class="chart-wrap hist"><svg class="chart" role="img" aria-label="Balance history"></svg><div class="tip" hidden></div></div>';
@@ -526,8 +587,7 @@
         : `<div class="muted">Rebuilt from order history${pt.adjustment ? ' (' + (pt.adjustment < 0 ? '−' : '+') + esc(money(Math.abs(pt.adjustment), true)) + ' to meet statements)' : ''}</div>`;
       tip.innerHTML = `<b class="money">${esc(money(pt.balance, true))}</b><span class="muted">${esc(dayName(pt.as_of))}</span>${how}`;
       tip.hidden = false;
-      const w = tip.offsetWidth, left = (cx / g.W) * wrap.clientWidth;
-      tip.style.left = Math.max(0, Math.min(wrap.clientWidth - w, left - w / 2)) + 'px';
+      placeTip(tip, wrap, (cx / g.W) * wrap.clientWidth, ev.clientX - wrap.getBoundingClientRect().left);
     };
     const leave = () => { tip.hidden = true; const c = svg.querySelector('.cross'); if (c) c.setAttribute('hidden', ''); };
     svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
@@ -716,8 +776,7 @@
         <div class="row"><span>Cash</span><span class="money">${esc(money(p.cash))}</span></div>
         <div class="row"><span>Credit</span><span class="money">${esc(money(p.cred))}</span></div>`;
       tip.hidden = false;
-      const w = tip.offsetWidth, left = (cx / g.W) * wrap.clientWidth;
-      tip.style.left = Math.max(0, Math.min(wrap.clientWidth - w, left - w / 2)) + 'px';
+      placeTip(tip, wrap, (cx / g.W) * wrap.clientWidth, ev.clientX - wrap.getBoundingClientRect().left);
     };
     const leave = () => { tip.hidden = true; ['cross', 'dot'].forEach((i) => { const e = $(i); if (e) e.setAttribute('hidden', ''); }); };
     svg.addEventListener('pointermove', move);
@@ -865,6 +924,7 @@
       state.all = accts.accounts;
       state.bounds = every.points.length ? {first: every.points[0].month, last: every.points[every.points.length - 1].month} : state.bounds;
       if (state.mode === 'custom') { const known = new Set(state.all.map((a) => a.id)); state.ids = new Set([...state.ids].filter((i) => known.has(i))); }
+      state.sources = fresh.sources;
       renderFresh(fresh.sources);
       renderFilters();
       if (IS_POPOUT && QS.get('account')) { await showAccountPop(QS.get('account')); return; }
