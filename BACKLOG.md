@@ -74,6 +74,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Done
 
+- [x] [codecov:2026-12-26] **Raise patch coverage on PR #314: 89.2857% patched, 9 changed lines have no test coverage.** Files: web/access.py (9 missing, 88.88%). Add tests for the uncovered lines. (codecov-pr:314, https://github.com/casonk/clockwork/pull/314#issuecomment-8095826735) Done 2026-12-26: covered state-path defaults, peer-name fallbacks, and malformed-label recovery; Codecov now reports every modified coverable line covered.
 - [x] [codecov:2026-12-26] **Raise patch coverage on PR #316: 78.0645% patched, 34 changed lines have no test coverage.** Files: web/files_browser.py (27 missing, 80.14%), web/semantic_search.py (7 missing, 58.82%). Add tests for the uncovered lines. (codecov-pr:316, https://github.com/casonk/clockwork/pull/316#issuecomment-8096142352) Done 2026-12-26: covered sanitized folder listings and file links in the flat web-service import mode; Codecov had already improved to 98.06% with 3 lines missing before this repair.
 
 - [x] [codecov:2026-12-23] **Raise patch coverage on PR #293: 86.5385% patched, 7 changed lines have no test coverage.** Files: web/app.py (4 missing, 86.66%), web/home_cards.py (3 missing, 85.71%). Add tests for the uncovered lines. (codecov-pr:293, https://github.com/casonk/clockwork/pull/293#issuecomment-7996230093) Done 2026-12-24: all 7 lines covered (refused and failed stars, failed top-bar publish).
