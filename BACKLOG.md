@@ -73,6 +73,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Done
 
+- [x] [codecov:2026-12-23] **Raise patch coverage on PR #293: 86.5385% patched, 7 changed lines have no test coverage.** Files: web/app.py (4 missing, 86.66%), web/home_cards.py (3 missing, 85.71%). Add tests for the uncovered lines. (codecov-pr:293, https://github.com/casonk/clockwork/pull/293#issuecomment-7996230093) Done 2026-12-24: all 7 lines covered (refused and failed stars, failed top-bar publish).
 - [x] [manual:2026-11-11] **Cross-service playlist copy with a preview** — copying is limited to
   one service (Spotify to Spotify, YouTube account to YouTube account). Copying between services
   needs title and artist matching, so build it as a preview the user approves before anything is
