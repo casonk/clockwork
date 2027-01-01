@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The Safari workflow no longer runs on pull requests; start it by hand. Hosted macOS runners were often never
+  assigned.
+- Pages are wider on desktop: one shared content width of 90rem (was 70rem), set in `web/static/site-nav.css`.
+- `/access` shows who has connected to this host, recent alerts and recent failures, read from wiring-harness
+  access watch.
+- New `/files` page: browse this machine, choose which folders `/search` indexes (through `intake library`) and open
+  photos, videos and documents, with thumbnails. In intake's writable folders it can upload, create folders, rename,
+  move and trash (restorable, never a permanent delete). `/search` gains a Photos & files source.
+- Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
 - Subtitles taken from inside a video are kept after the first extraction, and the player asks again when
   they fail to load.
 - Changing between converted qualities in the library player keeps what is already downloaded; the new

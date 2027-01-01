@@ -66,7 +66,7 @@
 
     /* ── Flash ── */
     .flash-list {
-      max-width: 680px;
+      max-width: var(--cw-page-width);
       margin: 14px auto 0;
       padding: 0 14px;
       display: flex;
@@ -90,7 +90,7 @@
     .flash-close:hover { opacity: 1; }
 
     /* ── Layout ── */
-    main { max-width: 680px; margin: 0 auto; padding: 18px 14px 100px; }
+    main { max-width: var(--cw-page-width); margin: 0 auto; padding: 18px 14px 100px; }
     [hidden] { display: none !important; }
     .list-filters { margin-bottom: 14px; }
     .category-selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

@@ -1643,3 +1643,35 @@ def test_the_time_spent_cooling_is_totalled():
     )
     assert throttle.guard() == 30.0
     assert throttle.cooled_s == 30.0
+
+
+def test_progress_that_cannot_be_recorded_only_warns(tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+
+    upscale.note_attempt(False, "Seven", now=0.0, path=blocker / "stall.json")
+
+    assert "could not record render progress" in capsys.readouterr().err
+
+
+def test_an_empty_queue_clears_the_stall_record(tmp_path, monkeypatch):
+    monkeypatch.setattr(upscale, "cleanup_scratch", lambda *_a, **_k: 0)
+    monkeypatch.setattr(upscale, "forgive_gpu_failures", lambda: 0)
+    monkeypatch.setattr(upscale, "wait_while_paused", lambda *_a, **_k: False)
+    monkeypatch.setattr(upscale, "wait_while_playing", lambda *_a, **_k: False)
+    monkeypatch.setattr(upscale, "retry_failures", lambda: None)
+    monkeypatch.setattr(upscale, "plan_jobs", lambda *_a, **_k: [])
+    statuses = []
+    monkeypatch.setattr(upscale, "write_status", statuses.append)
+    upscale.note_attempt(False, "Seven", now=0.0)
+    assert upscale.STALL_FILE.exists()
+
+    old_term, old_int = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        assert upscale.run(tmp_path, tmp_path / "lib.sqlite", 0, once=True) == 0
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+
+    assert statuses[-1]["state"] == "done"
+    assert not upscale.STALL_FILE.exists()
