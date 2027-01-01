@@ -31,8 +31,8 @@ The script builds `localhost/clockwork-webkit:v<playwright version>` from
 
 ## Real Safari and the iPad Simulator
 
-`.github/workflows/safari.yml` runs both on a GitHub macOS runner, on pull requests that touch
-the player or these tests, and on demand:
+`.github/workflows/safari.yml` runs both on a GitHub macOS runner, on demand only: hosted macOS
+runners are often never assigned.
 
 ```bash
 gh workflow run safari.yml --ref <branch>

@@ -1,18 +1,9 @@
 name: Safari
 
 # The library player in real Safari: desktop on macOS, and on a simulated iPad.
-# See docs/safari-testing.md.
+# See docs/safari-testing.md. Run by hand only: hosted macOS runners are often never assigned.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/safari.yml
-      - scripts/safari-test.sh
-      - tests/safari/**
-      - tests/safari_support.py
-      - tests/test_library_player_safari.py
-      - web/templates/library-base.html
-      - web/templates/library-play.html
 
 permissions:
   contents: read

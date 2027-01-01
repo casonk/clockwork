@@ -7,7 +7,7 @@
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: var(--font-size); min-height: 100vh; }
-    main { max-width: 860px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+    main { max-width: var(--cw-page-width); margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
     h1 { font-size: 18px; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
     form { display: grid; gap: 10px; }
@@ -45,7 +45,7 @@
 {% include "_site_nav.html" %}
 <main>
   <h1>Search</h1>
-  <p class="muted">Find mail and scanned receipts, letters and documents by meaning, not by exact words. Runs on this machine only.</p>
+  <p class="muted">Find mail, scanned receipts, letters and documents, and your photos and files by meaning, not by exact words. Runs on this machine only. <a href="/files">Browse files and choose folders →</a></p>
   <section class="card">
     <form id="form" role="search">
       <div class="row">
@@ -55,6 +55,7 @@
       <div class="row">
         <label class="opt"><input type="checkbox" id="src-mail" checked> Mail</label>
         <label class="opt"><input type="checkbox" id="src-ocr" checked> Scans</label>
+        <label class="opt"><input type="checkbox" id="src-files" checked> Photos &amp; files</label>
         <label class="opt"><input type="checkbox" id="live"> Skip mail no longer in the mailbox</label>
         <label class="opt">Show
           <select id="limit" aria-label="Number of results">
@@ -78,7 +79,8 @@
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
-  const KIND = { mail: 'Mail', receipts: 'Receipt', letters: 'Letter', documents: 'Document' };
+  const KIND = { mail: 'Mail', receipts: 'Receipt', letters: 'Letter', documents: 'Document', files: 'File' };
+  const KIND_OF = { mail: 'Mail', ocr: 'Scans', files: 'Photos & files' };
   let seq = 0;
   let current = [];
 
@@ -150,6 +152,15 @@
     where.className = 'where';
     where.textContent = r.where || '';
     li.append(top, label, where);
+    if (typeof r.thumb === 'string' && r.thumb.startsWith('/files/thumb?')) {
+      const img = document.createElement('img');
+      img.src = r.thumb;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.style.cssText = 'max-width:180px;max-height:180px;border-radius:6px;margin-top:6px;display:block';
+      img.addEventListener('error', () => img.remove());
+      li.append(img);
+    }
     if (r.excerpt) {
       const ex = document.createElement('div');
       ex.className = 'excerpt';
@@ -169,7 +180,7 @@
       open.href = r.url;
       open.target = '_blank';
       open.rel = 'noopener noreferrer';
-      open.textContent = r.source === 'mail' ? 'Open in Gmail ↗' : 'Open the scan ↗';
+      open.textContent = r.source === 'mail' ? 'Open in Gmail ↗' : r.source === 'files' ? 'Open the file ↗' : 'Open the scan ↗';
       li.append(open);
     }
     return li;
@@ -180,7 +191,8 @@
     const sources = [];
     if ($('src-mail').checked) sources.push('mail');
     if ($('src-ocr').checked) sources.push('ocr');
-    if (!sources.length) { status('Pick mail, scans or both.', 'notice'); return; }
+    if ($('src-files').checked) sources.push('files');
+    if (!sources.length) { status('Pick at least one of mail, scans, or photos and files.', 'notice'); return; }
     const params = new URLSearchParams({ q, limit: $('limit').value });
     sources.forEach((s) => params.append('source', s));
     if ($('live').checked) params.set('live_only', '1');
@@ -194,7 +206,7 @@
       if (!reply.ok) { status(data.error || 'The search failed.', 'error'); return; }
       current = data.results;
       paint();
-      const notes = Object.entries(data.skipped || {}).map(([k, v]) => `${k === 'ocr' ? 'Scans' : 'Mail'} skipped: ${v}`);
+      const notes = Object.entries(data.skipped || {}).map(([k, v]) => `${KIND_OF[k] || k} skipped: ${v}`);
       status(notes.join(' ') || (data.results.length ? '' : 'Nothing matched.'), notes.length ? 'notice' : '');
       remember();
     } catch (err) {

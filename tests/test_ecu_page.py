@@ -45,6 +45,21 @@ def test_page_shows_lease_and_deferred_jobs(client, monkeypatch):
     assert "an ecu lease is active" in body
 
 
+def test_page_lists_submitted_jobs(client, monkeypatch):
+    job = {
+        "id": "j1",
+        "status": "queued",
+        "priority": "batch",
+        "command": ["make", "bench"],
+        "blocked": "GPU busy",
+    }
+    monkeypatch.setattr(web_app, "_ecu_status", lambda: ({**DOCUMENT, "submitted": [job]}, ""))
+    body = client.get("/ecu").get_data(as_text=True)
+    assert "make bench" in body and "GPU busy" in body
+    monkeypatch.setattr(web_app, "_ecu_status", lambda: (DOCUMENT, ""))
+    assert "No submitted jobs" in client.get("/ecu").get_data(as_text=True)
+
+
 def test_page_without_a_lease_says_so(client, monkeypatch):
     monkeypatch.setattr(web_app, "_ecu_status", lambda: ({**DOCUMENT, "lease": None}, ""))
     assert "No lease is held" in client.get("/ecu").get_data(as_text=True)

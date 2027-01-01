@@ -1940,3 +1940,65 @@ def test_first_star_keeps_registry_pins(tmp_path, monkeypatch):
     monkeypatch.setattr(web_app.home_cards, "FILE", tmp_path / "home-cards.json")
     web_app.home_cards.set_starred("second-web", True, default={"first-web"})
     assert web_app.home_cards.starred_names({"first-web"}) == {"first-web", "second-web"}
+
+
+@pytest.mark.parametrize("starred", ["web", [""], [1]])
+def test_a_malformed_starred_list_is_not_overwritten(tmp_path, monkeypatch, starred):
+    saved = tmp_path / "home-cards.json"
+    saved.write_text(json.dumps({"starred": starred}), encoding="utf-8")
+    monkeypatch.setattr(web_app.home_cards, "FILE", saved)
+    assert web_app.home_cards.starred_names({"first-web"}) == {"first-web"}
+    with pytest.raises(web_app.home_cards.HomeCardError, match="unreadable"):
+        web_app.home_cards.set_starred("second-web", True, default=set())
+    assert json.loads(saved.read_text(encoding="utf-8")) == {"starred": starred}
+
+
+def test_starring_refuses_a_bad_name_and_a_full_list(tmp_path, monkeypatch):
+    cards = web_app.home_cards
+    monkeypatch.setattr(cards, "FILE", tmp_path / "home-cards.json")
+    monkeypatch.setattr(cards, "MAX_STARRED", 1)
+    with pytest.raises(cards.HomeCardError, match="service or page name"):
+        cards.set_starred("not a name", True, default=set())
+    cards.set_starred("first-web", True, default=set())
+    cards.set_starred("first-web", True, default=set())  # already pinned: not over the limit
+    with pytest.raises(cards.HomeCardError, match="at most 1 pinned"):
+        cards.set_starred("second-web", True, default=set())
+    assert cards.starred_names(set()) == {"first-web"}
+
+
+def test_a_star_that_cannot_be_saved_is_flashed_and_not_published(tmp_path, monkeypatch):
+    saved = tmp_path / "home-cards.json"
+    saved.write_text("{", encoding="utf-8")
+    monkeypatch.setattr(web_app, "WIRING_HARNESS_DIR", tmp_path)
+    monkeypatch.setattr(web_app.home_cards, "FILE", saved)
+    published = []
+    monkeypatch.setattr(web_app, "_publish_site_chrome", lambda: published.append(True))
+    client = web_app.app.test_client()
+    response = client.post(
+        "/home/star",
+        data={"name": "clockwork-grandmaster", "starred": "1"},
+        headers={"Sec-Fetch-Site": "same-origin"},
+    )
+    assert response.status_code == 303
+    with client.session_transaction() as session:
+        assert session["_flashes"] == [("error", "the home cards file is unreadable")]
+    assert published == []
+    assert saved.read_text(encoding="utf-8") == "{"
+
+
+def test_a_failed_top_bar_publish_does_not_fail_the_star(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(web_app, "WIRING_HARNESS_DIR", tmp_path)
+    monkeypatch.setattr(web_app.home_cards, "FILE", tmp_path / "home-cards.json")
+
+    def fail():
+        raise OSError("site store is read-only")
+
+    monkeypatch.setattr(web_app, "_publish_site_chrome", fail)
+    response = web_app.app.test_client().post(
+        "/home/star",
+        data={"name": "clockwork-grandmaster", "starred": "1"},
+        headers={"Sec-Fetch-Site": "same-origin"},
+    )
+    assert response.status_code == 303
+    assert web_app.home_cards.starred_names(set()) == {"clockwork-grandmaster"}
+    assert "could not publish the site top bar: site store is read-only" in capsys.readouterr().err
