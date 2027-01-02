@@ -124,10 +124,9 @@
       font-size: 11px;
       color: var(--muted);
       font-family: var(--mono);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      max-width: 100%;
       min-width: 0;
+      overflow-wrap: anywhere;
     }
 
     .badge {
@@ -183,6 +182,8 @@
       line-height: 1.4;
       min-width: 0;
     }
+    /* A button keeps its whole label and moves to the next row when the card is narrow. */
+    a.btn-action { flex: 1 0 auto; }
     .btn-action:hover { opacity: 0.8; }
     .btn-login   { background: var(--accent-dim);  color: var(--accent);  }
     .btn-app     { background: var(--purple-dim); color: var(--purple); }
@@ -276,7 +277,7 @@
             <span class="card-name">{{ card.display }}</span>
           </div>
           <div class="card-footer">
-            <span class="card-host">{{ card.hostname if card.hostname else "clockwork" }}</span>
+            <span class="card-host">{% for part in (card.hostname or "clockwork").split(".") %}{{ part }}{% if not loop.last %}.<wbr>{% endif %}{% endfor %}</span>
             {% set am = card.access_mode %}
             {% if am == "shared-mtls" %}
             <span class="badge badge-shared-mtls">mTLS</span>

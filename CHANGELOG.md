@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Long hostnames on Home cards wrap at the dots on narrow screens instead of running off the card, and the Remote
+  Desktop buttons no longer cut off their labels.
 - The Safari workflow no longer runs on pull requests; start it by hand. Hosted macOS runners were often never
   assigned.
 - Pages are wider on desktop: one shared content width of 90rem (was 70rem), set in `web/static/site-nav.css`.
