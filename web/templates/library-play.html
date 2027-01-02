@@ -33,7 +33,7 @@
 {% endblock %}
 {% block content %}
 <div id="stage" class="stage">
-<video id="player" class="player" controls controlslist="nofullscreen" preload="metadata" playsinline
+<video id="player" class="player" controls controlslist="nofullscreen" preload="auto" playsinline
   {% if following %}data-next="{{ url_for('library_pages.play_page', rel=following.rel) }}" data-next-label="{{ following.label }}"{% endif %}
   {% if previous %}data-previous="{{ url_for('library_pages.play_page', rel=previous.rel) }}"{% endif %}
   data-hls="{{ url_for('library_pages.stream_playlist', rel=info.rel) }}"
